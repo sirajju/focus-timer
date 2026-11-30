@@ -11,7 +11,13 @@ It's a single ~100 KB `.exe` with nothing to install, and it idles at only a few
 - **Mini mode:** the ⤡ button, `M`, or double-click an empty area. Double-click again to expand it.
 - **×** hides it to the tray (the tray icon is a live progress ring). Right-click the tray icon → *Exit* to quit.
 
-When time is up it plays a chime, flashes, shows a Windows notification, and moves to a break (then back to focus).
+When time is up you get:
+- a **chime** (Windows "Alarm01" sound)
+- a **Windows notification**
+- the timer window **flashing** and jumping to the front
+- a **celebration**: a shaded, pseudo-3D sprout character pops up from the bottom of the screen, bounces, waves and throws flipping confetti with a speech bubble. Click it to dismiss it. It runs for about 7 seconds, then its window is destroyed, so idle RAM is unaffected.
+
+Then it moves to a break (and back to focus afterwards). Each alert can be turned off in Settings, and Settings has a **Preview** link for the celebration.
 
 | Key | Action |
 |---|---|
@@ -25,7 +31,7 @@ When time is up it plays a chime, flashes, shows a Windows notification, and mov
 
 ## Settings (gear icon)
 Focus and break length (set break to 0 to turn breaks off), start counting when the app opens,
-auto-start the next session, launch with Windows, chime, always on top, opacity, and accent colour.
+auto-start the next session, launch with Windows, chime, always on top, celebration animation, opacity, and accent colour.
 
 Settings are stored in `%APPDATA%\FocusTimer\settings.ini`. *Launch with Windows* uses the per-user
 `HKCU\...\Run` key, so it needs no admin rights.
