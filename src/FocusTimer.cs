@@ -1566,7 +1566,7 @@ namespace FocusTimer
     }
 
     // ------------------------------------------------------------------ celebration
-    // A shaded, pseudo-3D mascot that pops up from the bottom of the screen when time is up.
+    // A shaded, pseudo-3D mascot that pops up from the bottom-centre of the screen when time is up.
     // It's a per-pixel-alpha layered window that only exists for a few seconds, so idle RAM is unaffected.
     class Celebration : Form
     {
@@ -1617,7 +1617,8 @@ namespace FocusTimer
             Cursor = Cursors.Hand;
             pw = (int)(DW * k);
             ph = (int)(DH * k);
-            Bounds = new Rectangle(wa.Right - pw - (int)(12 * k), wa.Bottom - ph, pw, ph);
+            // Bottom-centre: Windows toasts live in the bottom-right corner, so stay clear of them.
+            Bounds = new Rectangle(wa.Left + (wa.Width - pw) / 2, wa.Bottom - ph, pw, ph);
             frame.Interval = 15;
             frame.Tick += delegate { Advance(clock.Elapsed.TotalSeconds); };
         }
