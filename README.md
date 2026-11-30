@@ -17,7 +17,7 @@ When time is up you get:
 - the timer window **flashing** and jumping to the front
 - a **celebration**: a shaded, pseudo-3D sprout character pops up from the bottom of the screen, bounces, waves and throws flipping confetti with a speech bubble. Click it to dismiss it. It runs for about 7 seconds, then its window is destroyed, so idle RAM is unaffected.
 
-Then it moves to a break (and back to focus afterwards). Each alert can be turned off in Settings, and Settings has a **Preview** link for the celebration.
+Then it moves to a break (and back to focus afterwards). The chime and the celebration can each be turned off in Settings, which also has a **Preview** link for the celebration.
 
 | Key | Action |
 |---|---|
