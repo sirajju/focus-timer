@@ -8,6 +8,7 @@ It's a single ~100 KB `.exe` with nothing to install, and it idles at only a few
 - **Set your task:** click the line under FOCUS and type the one thing you're working on.
 - **Change the length:** click the big time, scroll over it (Shift+scroll = ±5), or right-click → *Focus length*.
 - **Move it:** drag from anywhere. It stays on top of every window and remembers where you left it.
+- **Dock to the edge:** the dock button in the header, `D`, or right-click → *Dock to right edge*. The timer slides into a slim tab on the right edge of the screen showing the time, progress and play/pause. Drag the tab up or down to move it. Click the **‹** chevron (or double-click, or `D`) to slide it back out to where it was. It stays docked across restarts.
 - **Mini mode:** the ⤡ button, `M`, or double-click an empty area. Double-click again to expand it.
 - **×** hides it to the tray (the tray icon is a live progress ring). Right-click the tray icon → *Exit* to quit.
 
@@ -25,6 +26,7 @@ Then it moves to a break (and back to focus afterwards). The chime and the celeb
 | R | Reset |
 | N | Skip to break / focus |
 | M | Mini mode |
+| D | Dock to right edge / expand |
 | T | Edit task |
 | ↑ / ↓ | ±1 minute (when not running) |
 | Esc | Hide to tray |
