@@ -1,0 +1,1320 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace FocusTimer
+{
+    class TimerForm : Form
+    {
+        enum Mode { Focus, Break }
+
+        static readonly float[] Scales = { 0.85f, 1f, 1.2f };
+        static readonly int[] CornerRadius = { 12, 6, 0 };
+
+        readonly Settings S;
+        readonly float dpiK;   // monitor DPI factor
+        float k;               // dpiK x the chosen UI size
+        Mode mode = Mode.Focus;
+        bool running, compact, docked, dockDrag, dwmCorners, editing, exiting, dialogOpen;
+        DateTime endUtc;
+        TimeSpan remaining, total;
+        readonly Timer tick = new Timer();
+        readonly Timer flashTimer = new Timer();
+        int flashLeft, lastSec = -1, trayBucket = -1, dragGrabY;
+        bool flashOn;
+        Color trayColor;
+        IntPtr trayHicon = IntPtr.Zero;
+        readonly NotifyIcon tray = new NotifyIcon();
+        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        readonly TextBox taskBox = new TextBox();
+        readonly ToolTip tip = new ToolTip();
+        readonly List<KeyValuePair<string, Rectangle>> zones = new List<KeyValuePair<string, Rectangle>>();
+        string hover, downZone;
+        bool mouseDown;
+        Point downPt;
+        Rectangle taskRect;
+        Font fTime, fTimeSmall, fLabel, fSmall, fTask, fTaskHint, fIcon, fIconMid, fIconBig, fDockMin, fDockSec;
+
+        // slide animation (dock / undock / strip peek)
+        readonly Timer slideTimer = new Timer();
+        readonly System.Diagnostics.Stopwatch slideClock = new System.Diagnostics.Stopwatch();
+        Point slideFrom, slideTo;
+        Action slideDone;
+
+        // pointer polling (fade-when-away, slim strip peek) + opacity fade
+        readonly Timer pollTimer = new Timer();
+        readonly Timer fadeTimer = new Timer();
+        bool pointerOver, peek, collapsing;
+        int leaveTicks;
+        DateTime peekUntil = DateTime.MinValue;
+
+        public TimerForm()
+        {
+            S = Settings.Load();
+            S.RollDate();
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpiK = g.DpiX / 96f;
+            Pal.CustomAccent = Color.FromArgb(255, Color.FromArgb(S.CustomAccent));
+            Pal.ApplyTheme(S.Theme);
+            k = dpiK * Scales[S.UiScale];
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Text = "Focus Timer";
+            BackColor = Pal.Bg;
+            KeyPreview = true;
+            TopMost = S.AlwaysOnTop;
+            Opacity = S.Opacity / 100.0;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+
+            taskBox.Visible = false;
+            taskBox.BorderStyle = BorderStyle.None;
+            taskBox.BackColor = Pal.Surface;
+            taskBox.ForeColor = Pal.Text;
+            taskBox.MaxLength = 90;
+            taskBox.KeyDown += TaskBoxKeyDown;
+            taskBox.LostFocus += delegate { CommitTask(true); };
+            Controls.Add(taskBox);
+            BuildFonts();
+
+            total = remaining = Length(mode);
+            compact = S.Compact;
+            docked = S.Docked;
+
+            slideTimer.Interval = 15;
+            slideTimer.Tick += delegate { SlideStep(); };
+            pollTimer.Interval = 150;
+            pollTimer.Tick += delegate { Poll(); };
+            fadeTimer.Interval = 15;
+            fadeTimer.Tick += delegate { FadeStep(); };
+
+            tick.Interval = 200;
+            tick.Tick += delegate { OnTick(); };
+            flashTimer.Interval = 280;
+            flashTimer.Tick += delegate
+            {
+                flashOn = !flashOn;
+                if (--flashLeft <= 0) { flashOn = false; flashTimer.Stop(); UpdateOpacity(false); }
+                Invalidate();
+            };
+
+            menu.Renderer = new DarkRenderer();
+            menu.Font = new Font("Segoe UI", 9f);
+            menu.Opening += delegate { BuildMenu(); };
+            BuildMenu();
+
+            tray.ContextMenuStrip = menu;
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleVisible(); };
+            tray.BalloonTipClicked += delegate { ShowFront(); };
+
+            tip.InitialDelay = 700;
+            tip.ShowAlways = true;
+
+            ApplySize(false);
+            PlaceInitial();
+            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), S.DockY);
+            SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            UpdateTray(true);
+            UpdatePoll();
+            tray.Visible = true;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x80;        // WS_EX_TOOLWINDOW: no taskbar button, no Alt+Tab clutter
+                cp.ClassStyle |= 0x20000;  // CS_DROPSHADOW
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyCorners();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (Settings.StartupEnabled) Settings.SetStartup(true); // keep the path fresh if the exe moved
+            if (S.AutoStartOnLaunch) Start();
+            var t = new Timer { Interval = 1500 };
+            t.Tick += delegate { t.Stop(); t.Dispose(); Native.TrimMemory(); };
+            t.Start();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (Program.WM_SHOWME != 0 && m.Msg == Program.WM_SHOWME) { ShowFront(); return; }
+            base.WndProc(ref m);
+        }
+
+        // ---------------------------------------------------------- style
+        static FontFamily TimeFamily(int style)
+        {
+            switch (style)
+            {
+                case 0: return Gfx.Family("Segoe UI Variable Display Light", "Segoe UI Light", "Segoe UI");
+                case 2: return Gfx.Family("Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI");
+                case 3: return Gfx.Family("Cascadia Mono", "Consolas", "Courier New");
+                default: return Gfx.Family("Segoe UI Variable Display Semil", "Segoe UI Semilight", "Segoe UI");
+            }
+        }
+
+        void BuildFonts()
+        {
+            float s = Scales[S.UiScale];
+            var old = new[] { fTime, fTimeSmall, fLabel, fSmall, fTask, fTaskHint, fIcon, fIconMid, fIconBig, fDockMin, fDockSec };
+            var timeFam = TimeFamily(S.TimeFont);
+            bool mono = S.TimeFont == 3;
+            fTime = new Font(timeFam, (mono ? 27f : 31f) * s);
+            fTimeSmall = new Font(timeFam, (mono ? 15f : 17f) * s);
+            fDockMin = new Font(timeFam, (mono ? 12.5f : 14f) * s);
+            fDockSec = new Font("Segoe UI", 8.5f * s);
+            fLabel = new Font("Segoe UI", 7.5f * s, FontStyle.Bold);
+            fSmall = new Font("Segoe UI", 7.5f * s);
+            fTask = new Font("Segoe UI", 10f * s);
+            fTaskHint = new Font("Segoe UI", 10f * s, FontStyle.Italic);
+            var icoFam = Gfx.Family("Segoe Fluent Icons", "Segoe MDL2 Assets");
+            fIcon = new Font(icoFam, 8f * s);
+            fIconMid = new Font(icoFam, 10f * s);
+            fIconBig = new Font(icoFam, 12f * s);
+            taskBox.Font = fTask;
+            foreach (var f in old) if (f != null) f.Dispose();
+        }
+
+        // Re-applies every appearance preference. Used after Settings and for live preview.
+        void ApplyStyle()
+        {
+            Pal.CustomAccent = Color.FromArgb(255, Color.FromArgb(S.CustomAccent));
+            Pal.ApplyTheme(S.Theme);
+            k = dpiK * Scales[S.UiScale];
+            BuildFonts();
+            BackColor = Pal.Bg;
+            taskBox.BackColor = Pal.Surface;
+            taskBox.ForeColor = Pal.Text;
+            TopMost = S.AlwaysOnTop;
+            if (!IsStrip) peek = false;
+            ApplyCorners();
+            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), Top);
+            else ApplySize(true);
+            UpdatePoll();
+            UpdateOpacity(true);
+            trayBucket = -1;
+            UpdateTray(true);
+            Invalidate();
+        }
+
+        void ApplyCorners()
+        {
+            if (!IsHandleCreated) return;
+            int[] prefs = { 2, 3, 1 }; // DWMWCP_ROUND, ROUNDSMALL, DONOTROUND
+            try
+            {
+                int pref = prefs[S.Corners];
+                dwmCorners = Native.DwmSetWindowAttribute(Handle, 33, ref pref, 4) == 0;
+                int col = Pal.Border.R | (Pal.Border.G << 8) | (Pal.Border.B << 16);
+                Native.DwmSetWindowAttribute(Handle, 34, ref col, 4);
+            }
+            catch { dwmCorners = false; }
+            ApplyRegion();
+        }
+
+        // ---------------------------------------------------------- layout
+        int Px(float v) { return (int)Math.Round(v * k); }
+
+        Size NormalSize()
+        {
+            if (compact) return new Size(Px(S.MiniShowTask ? 300 : 184), Px(54));
+            return new Size(Px(308), Px(S.ShowTask ? 132 : 106));
+        }
+
+        void ApplySize(bool keepAnchor)
+        {
+            var ns = NormalSize();
+            if (keepAnchor && IsHandleCreated)
+            {
+                var wa = Screen.FromControl(this).WorkingArea;
+                bool right = Left + Width / 2 > wa.Left + wa.Width / 2;
+                bool bottom = Top + Height / 2 > wa.Top + wa.Height / 2;
+                int nx = right ? Right - ns.Width : Left;
+                int ny = bottom ? Bottom - ns.Height : Top;
+                Bounds = new Rectangle(nx, ny, ns.Width, ns.Height);
+            }
+            else Size = ns;
+            ApplyRegion();
+            Invalidate();
+        }
+
+        void ApplyRegion()
+        {
+            if (!IsHandleCreated) return;
+            int rad = CornerRadius[S.Corners];
+            if (dwmCorners || rad == 0) { Region = null; return; }
+            using (var p = Gfx.Round(new RectangleF(0, 0, Width, Height), rad * k)) Region = new Region(p);
+        }
+
+        void PlaceInitial()
+        {
+            bool ok = false;
+            if (S.X != int.MinValue && S.Y != int.MinValue)
+            {
+                var probe = new Rectangle(S.X + 20, S.Y + 10, 40, 20);
+                foreach (var sc in Screen.AllScreens)
+                    if (sc.WorkingArea.Contains(probe)) { ok = true; break; }
+            }
+            if (ok) Location = new Point(S.X, S.Y);
+            else
+            {
+                var wa = Screen.PrimaryScreen.WorkingArea;
+                Location = new Point(wa.Right - Width - Px(24), wa.Top + Px(24));
+            }
+        }
+
+        void SavePos()
+        {
+            if (docked) S.DockY = Top;
+            else { S.X = Left; S.Y = Top; }
+            S.Save();
+        }
+
+        // ---------------------------------------------------------- state helpers
+        Color ModeColor { get { return mode == Mode.Break ? Pal.Break : Pal.Accent(S.Accent); } }
+        Color ProgressColor { get { return IsPaused ? Pal.Paused : ModeColor; } }
+        bool IsPaused { get { return !running && remaining > TimeSpan.Zero && remaining < total; } }
+        float Elapsed
+        {
+            get
+            {
+                if (total.Ticks <= 0) return 0f;
+                double f = 1.0 - remaining.Ticks / (double)total.Ticks;
+                return (float)Math.Max(0, Math.Min(1, f));
+            }
+        }
+
+        TimeSpan Length(Mode m)
+        {
+            return TimeSpan.FromMinutes(m == Mode.Focus ? S.FocusMinutes : Math.Max(1, S.BreakMinutes));
+        }
+
+        static string Format(TimeSpan t)
+        {
+            int secs = (int)Math.Ceiling(Math.Max(0, t.TotalSeconds));
+            int h = secs / 3600, m = (secs % 3600) / 60, s = secs % 60;
+            return h > 0 ? string.Format("{0}:{1:00}:{2:00}", h, m, s) : string.Format("{0:00}:{1:00}", m, s);
+        }
+
+        int MinutesLeft { get { return ((int)Math.Ceiling(Math.Max(0, remaining.TotalSeconds)) + 59) / 60; } }
+
+        // What the timer face shows: mm:ss, or whole minutes when seconds are hidden.
+        string FaceText()
+        {
+            if (S.ShowSeconds) return Format(remaining);
+            int m = MinutesLeft;
+            return m >= 60 ? string.Format("{0}h {1:00}m", m / 60, m % 60) : m + "m";
+        }
+
+        // ---------------------------------------------------------- timer logic
+        void Start()
+        {
+            if (remaining <= TimeSpan.Zero) remaining = total;
+            endUtc = DateTime.UtcNow + remaining;
+            running = true;
+            tick.Start();
+            Refresh2();
+        }
+
+        void Pause()
+        {
+            remaining = endUtc - DateTime.UtcNow;
+            if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+            running = false;
+            tick.Stop();
+            Refresh2();
+        }
+
+        void Toggle() { if (running) Pause(); else Start(); }
+
+        void Reset()
+        {
+            running = false;
+            tick.Stop();
+            total = remaining = Length(mode);
+            Refresh2();
+        }
+
+        void Skip()
+        {
+            running = false;
+            tick.Stop();
+            mode = (mode == Mode.Focus && S.BreakMinutes > 0) ? Mode.Break : Mode.Focus;
+            Reset();
+        }
+
+        void SetMinutes(int minutes, bool keepRunning)
+        {
+            if (mode == Mode.Focus) S.FocusMinutes = Settings.Clamp(minutes, 1, 600);
+            else S.BreakMinutes = Settings.Clamp(minutes, 1, 120);
+            S.Save();
+            bool was = running && keepRunning;
+            Reset();
+            if (was) Start();
+        }
+
+        void OnTick()
+        {
+            if (!running) { tick.Stop(); return; }
+            remaining = endUtc - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero) { remaining = TimeSpan.Zero; Complete(); return; }
+            int sec = (int)Math.Ceiling(remaining.TotalSeconds);
+            if (sec != lastSec)
+            {
+                lastSec = sec;
+                if (Visible) Invalidate();
+                UpdateTray(false);
+            }
+        }
+
+        void Complete()
+        {
+            running = false;
+            tick.Stop();
+            Mode finished = mode;
+            if (finished == Mode.Focus)
+            {
+                S.RollDate();
+                S.DoneToday++;
+                S.Save();
+            }
+            mode = (finished == Mode.Focus && S.BreakMinutes > 0) ? Mode.Break : Mode.Focus;
+            total = remaining = Length(mode);
+
+            if (S.PlaySound) Native.PlayChime();
+            string title, body;
+            if (finished == Mode.Focus)
+            {
+                title = "Focus session complete";
+                body = mode == Mode.Break
+                    ? "Nice work. Take a " + S.BreakMinutes + "-minute break."
+                    : "Nice work. Ready for the next one?";
+            }
+            else
+            {
+                title = "Break's over";
+                body = string.IsNullOrEmpty(S.Task) ? "Pick one task and start the next session." : "Back to: " + S.Task;
+            }
+            try { tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info); } catch { }
+            if (S.Celebrate)
+            {
+                bool focusDone = finished == Mode.Focus;
+                string ct = focusDone ? "Session complete!" : "Break's over!";
+                string cs = focusDone
+                    ? (mode == Mode.Break ? "Great focus. Enjoy a " + S.BreakMinutes + "-minute break." : "Great focus. Ready for the next one?")
+                    : (string.IsNullOrEmpty(S.Task) ? "Pick one task and dive back in." : "Back to: " + S.Task);
+                try { Celebration.Play(Screen.FromControl(this), focusDone ? Pal.Accent(S.Accent) : Pal.Break, ct, cs, dpiK); } catch { }
+            }
+
+            ShowFront();
+            if (IsStrip) peekUntil = DateTime.UtcNow.AddSeconds(6); // slide the strip out so you see it
+            flashLeft = 10;
+            flashOn = true;
+            flashTimer.Start();
+            UpdateOpacity(false);
+
+            if (S.AutoStartNext) Start();
+            else Refresh2();
+        }
+
+        void Refresh2()
+        {
+            lastSec = -1;
+            Invalidate();
+            UpdateTray(true);
+        }
+
+        // ---------------------------------------------------------- window actions
+        void ShowFront()
+        {
+            if (!Visible) Show();
+            // Raise without stealing keyboard focus from whatever you're working in.
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            if (!S.AlwaysOnTop)
+                Native.SetWindowPos(Handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Invalidate();
+        }
+
+        void HideToTray()
+        {
+            CommitTask(true);
+            Hide();
+            if (!S.TrayHinted)
+            {
+                S.TrayHinted = true;
+                S.Save();
+                try { tray.ShowBalloonTip(4000, "Still running", "Focus Timer lives in the tray. Click the icon to bring it back.", ToolTipIcon.None); } catch { }
+            }
+            Native.TrimMemory();
+        }
+
+        void ToggleVisible() { if (Visible) HideToTray(); else ShowFront(); }
+
+        void ToggleCompact()
+        {
+            CommitTask(true);
+            if (docked)
+            {
+                // From the edge, "mini mode" means: come back out as the mini pill.
+                compact = true;
+                S.Compact = true;
+                Undock();
+                return;
+            }
+            compact = !compact;
+            S.Compact = compact;
+            hover = null;
+            ApplySize(true);
+            SavePos();
+        }
+
+        void ToggleTopMost()
+        {
+            S.AlwaysOnTop = !S.AlwaysOnTop;
+            TopMost = S.AlwaysOnTop;
+            S.Save();
+        }
+
+        void SetTheme(int t)
+        {
+            S.Theme = t;
+            S.Save();
+            ApplyStyle();
+        }
+
+        void ExitApp()
+        {
+            exiting = true;
+            SavePos();
+            tray.Visible = false;
+            Application.Exit();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing && !exiting)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            S.Save();
+            tray.Visible = false;
+            tray.Dispose();
+            if (trayHicon != IntPtr.Zero) { Native.DestroyIcon(trayHicon); trayHicon = IntPtr.Zero; }
+            base.OnFormClosing(e);
+        }
+
+        void AskMinutes()
+        {
+            if (dialogOpen) return;
+            dialogOpen = true;
+            try
+            {
+                int cur = (int)Math.Round(total.TotalMinutes);
+                string title = mode == Mode.Focus ? "Focus length" : "Break length";
+                using (var d = new MinutesDialog(title, cur, mode == Mode.Focus ? 600 : 120, Pal.Accent(S.Accent)))
+                {
+                    if (d.ShowDialog(Visible ? this : null) == DialogResult.OK) SetMinutes(d.Value, true);
+                }
+            }
+            finally { dialogOpen = false; }
+            Native.TrimMemory();
+        }
+
+        void OpenSettings()
+        {
+            if (dialogOpen) return;
+            dialogOpen = true;
+            var backup = S.Clone();
+            try
+            {
+                bool idle = !running && remaining == total;
+                using (var d = new SettingsForm(S.Clone(),
+                    draft => { S.CopyPrefsFrom(draft); ApplyStyle(); },  // live preview
+                    c => Celebration.Play(Screen.FromControl(this), c, "Session complete!", "This is what you'll see when time is up.", dpiK)))
+                {
+                    if (d.ShowDialog(Visible ? this : null) == DialogResult.OK)
+                    {
+                        S.CopyPrefsFrom(d.Draft);
+                        if (idle)
+                        {
+                            if (mode == Mode.Break && S.BreakMinutes == 0) mode = Mode.Focus;
+                            total = remaining = Length(mode);
+                        }
+                        S.Save();
+                    }
+                    else S.CopyPrefsFrom(backup); // Cancel undoes the preview
+                }
+                ApplyStyle();
+                Refresh2();
+            }
+            finally { dialogOpen = false; }
+            Native.TrimMemory();
+        }
+
+        // ---------------------------------------------------------- edge dock
+        const float DockW = 46, StripW = 10, DockOverlap = 10;
+
+        bool IsStrip { get { return docked && S.DockStyle == 1; } }
+        bool DockBar { get { return S.Progress == 0 || (S.Progress == 1 && !S.DockShowPlay); } }
+        float DockHeight { get { return 108 + (DockBar ? 40 : 0) + (S.DockShowPlay ? 40 : 0) + 4; } }
+        float VisibleDockW { get { return IsStrip && !peek ? StripW : DockW; } }
+
+        // The tab is a little wider than what's visible: the extra sits past the screen edge,
+        // so only the inner corners look rounded and the tab reads as attached to the edge.
+        Rectangle DockedBounds(Screen sc, int y)
+        {
+            var wa = sc.WorkingArea;
+            float vis = VisibleDockW;
+            int w = Px(vis + DockOverlap), h = Px(DockHeight);
+            if (y == int.MinValue) y = wa.Top + (wa.Height - h) / 2;
+            y = Math.Max(wa.Top, Math.Min(wa.Bottom - h, y));
+            int x = S.DockSide == 1 ? wa.Left - Px(DockOverlap) : wa.Right - Px(vis);
+            return new Rectangle(x, y, w, h);
+        }
+
+        void ToggleDock() { if (docked) Undock(); else DockToEdge(); }
+
+        void DockToEdge()
+        {
+            if (docked) return;
+            CommitTask(true);
+            SavePos(); // remember where the floating timer was, for expanding later
+            var sc = Screen.FromControl(this);
+            docked = true;
+            S.Docked = true;
+            peek = IsStrip;                                     // arrive as a tab first...
+            if (IsStrip) peekUntil = DateTime.UtcNow.AddSeconds(1.5); // ...then tuck into the strip
+            var target = DockedBounds(sc, Top + Height / 2 - Px(DockHeight) / 2);
+            S.DockY = target.Y;
+            S.Save();
+            hover = null;
+            var wa = sc.WorkingArea;
+            int startX = S.DockSide == 1 ? wa.Left - target.Width : wa.Right;
+            Bounds = new Rectangle(startX, target.Y, target.Width, target.Height);
+            ApplyRegion();
+            Invalidate();
+            UpdatePoll();
+            Slide(target.Location, null);
+        }
+
+        void Undock()
+        {
+            if (!docked) return;
+            docked = false;
+            S.Docked = false;
+            peek = collapsing = false;
+            hover = null;
+            var wa = Screen.FromControl(this).WorkingArea;
+            var ns = NormalSize();
+            var saved = new Rectangle(S.X, S.Y, ns.Width, ns.Height);
+            int nearY = Math.Max(wa.Top, Math.Min(wa.Bottom - ns.Height, Top + Height / 2 - ns.Height / 2));
+            Point target = (S.X != int.MinValue && wa.Contains(saved))
+                ? saved.Location
+                : new Point(S.DockSide == 1 ? wa.Left + Px(24) : wa.Right - ns.Width - Px(24), nearY);
+            int startX = S.DockSide == 1 ? wa.Left + Px(DockW) - ns.Width : wa.Right - Px(DockW);
+            Bounds = new Rectangle(startX, target.Y, ns.Width, ns.Height);
+            ApplyRegion();
+            Invalidate();
+            UpdatePoll();
+            UpdateOpacity(false);
+            Slide(target, null);
+        }
+
+        // Slim strip: slide the full tab out on hover, tuck it back in when the pointer leaves.
+        void SetPeek(bool on)
+        {
+            if (!IsStrip || collapsing || peek == on) return;
+            var sc = Screen.FromRectangle(Bounds);
+            int hidden = Px(DockW - StripW);
+            int outward = S.DockSide == 1 ? -hidden : hidden; // towards the screen edge
+            hover = null;
+            if (on)
+            {
+                peek = true;
+                var target = DockedBounds(sc, Top);
+                Bounds = new Rectangle(target.X + outward, target.Y, target.Width, target.Height);
+                ApplyRegion();
+                Invalidate();
+                Slide(target.Location, null);
+            }
+            else
+            {
+                collapsing = true; // keep drawing the tab while it slides away
+                Slide(new Point(Left + outward, Top), delegate
+                {
+                    collapsing = false;
+                    peek = false;
+                    Bounds = DockedBounds(Screen.FromRectangle(Bounds), Top);
+                    ApplyRegion();
+                    Invalidate();
+                });
+            }
+        }
+
+        void Slide(Point to, Action done)
+        {
+            slideFrom = Location;
+            slideTo = to;
+            slideDone = done;
+            slideClock.Restart();
+            slideTimer.Start();
+            SlideStep();
+        }
+
+        void SlideStep()
+        {
+            double e = Math.Min(1.0, slideClock.Elapsed.TotalMilliseconds / 220.0);
+            double ease = 1 - Math.Pow(1 - e, 3); // ease-out cubic
+            Location = new Point(
+                (int)Math.Round(slideFrom.X + (slideTo.X - slideFrom.X) * ease),
+                (int)Math.Round(slideFrom.Y + (slideTo.Y - slideFrom.Y) * ease));
+            if (e < 1) return;
+            slideTimer.Stop();
+            var d = slideDone;
+            slideDone = null;
+            if (d != null) d();
+            else SavePos();
+        }
+
+        void OnDisplayChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed) return;
+            BeginInvoke((Action)delegate
+            {
+                if (docked) Bounds = DockedBounds(Screen.FromControl(this), Top);
+            });
+        }
+
+        // ---------------------------------------------------------- pointer poll + fade
+        void UpdatePoll()
+        {
+            if (S.DimIdle || IsStrip) pollTimer.Start();
+            else { pollTimer.Stop(); pointerOver = false; }
+        }
+
+        void Poll()
+        {
+            bool over = (Visible && Bounds.Contains(Cursor.Position)) || menu.Visible || dockDrag || editing;
+            if (over != pointerOver)
+            {
+                pointerOver = over;
+                if (S.DimIdle) UpdateOpacity(false);
+            }
+            if (IsStrip && !slideTimer.Enabled)
+            {
+                bool want = over || DateTime.UtcNow < peekUntil;
+                if (want) { leaveTicks = 0; if (!peek) SetPeek(true); }
+                else if (peek && ++leaveTicks >= 3) { leaveTicks = 0; SetPeek(false); }
+            }
+        }
+
+        double TargetOpacity
+        {
+            get
+            {
+                double o = S.Opacity / 100.0;
+                bool awake = pointerOver || flashTimer.Enabled || dialogOpen || editing || !Visible;
+                if (S.DimIdle && !awake) o = Math.Max(0.25, o * 0.45);
+                return o;
+            }
+        }
+
+        void UpdateOpacity(bool instant)
+        {
+            if (instant) { fadeTimer.Stop(); Opacity = TargetOpacity; }
+            else fadeTimer.Start();
+        }
+
+        void FadeStep()
+        {
+            double t = TargetOpacity, c = Opacity;
+            if (Math.Abs(t - c) <= 0.06) { Opacity = t; fadeTimer.Stop(); }
+            else Opacity = c + Math.Sign(t - c) * 0.06;
+        }
+
+        // ---------------------------------------------------------- task editing
+        void BeginEditTask()
+        {
+            if (compact || docked || editing || !S.ShowTask) return;
+            editing = true;
+            int th = taskBox.PreferredHeight;
+            taskBox.Bounds = new Rectangle(taskRect.X + Px(8), taskRect.Y + (taskRect.Height - th) / 2, taskRect.Width - Px(16), th);
+            taskBox.Text = S.Task;
+            taskBox.Visible = true;
+            Activate();
+            taskBox.Focus();
+            taskBox.SelectAll();
+            Invalidate();
+        }
+
+        void CommitTask(bool save)
+        {
+            if (!editing) return;
+            editing = false;
+            if (save)
+            {
+                S.Task = taskBox.Text.Replace("\r", " ").Replace("\n", " ").Trim();
+                S.Save();
+            }
+            taskBox.Visible = false;
+            Invalidate();
+            UpdateTray(false);
+        }
+
+        void TaskBoxKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; CommitTask(true); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; CommitTask(false); }
+        }
+
+        // ---------------------------------------------------------- tray + menu
+        void UpdateTray(bool force)
+        {
+            Color c = ProgressColor;
+            float rem = 1f - Elapsed;
+            int bucket = (int)(rem * 48);
+            if (force || bucket != trayBucket || c != trayColor)
+            {
+                trayBucket = bucket;
+                trayColor = c;
+                int sz = SystemInformation.SmallIconSize.Width;
+                using (var bmp = IconArt.Draw(sz, c, rem))
+                {
+                    IntPtr h = bmp.GetHicon();
+                    IntPtr old = trayHicon;
+                    tray.Icon = Icon.FromHandle(h);
+                    trayHicon = h;
+                    if (old != IntPtr.Zero) Native.DestroyIcon(old);
+                }
+            }
+            string state = running ? "" : (IsPaused ? " (paused)" : " (ready)");
+            string txt = (mode == Mode.Focus ? "Focus " : "Break ") + Format(remaining) + state;
+            if (!string.IsNullOrEmpty(S.Task)) txt += " - " + S.Task;
+            if (txt.Length > 63) txt = txt.Substring(0, 60) + "...";
+            tray.Text = txt;
+        }
+
+        string SideName { get { return S.DockSide == 1 ? "left" : "right"; } }
+
+        void BuildMenu()
+        {
+            while (menu.Items.Count > 0) menu.Items[0].Dispose();
+
+            MenuItem(running ? "Pause" : (IsPaused ? "Resume" : "Start"), "Space", Toggle);
+            MenuItem("Reset", "R", Reset);
+            if (mode == Mode.Break || S.BreakMinutes > 0)
+                MenuItem(mode == Mode.Focus ? "Skip to break" : "Skip to focus", "N", Skip);
+            menu.Items.Add(new ToolStripSeparator());
+
+            var len = new ToolStripMenuItem(mode == Mode.Focus ? "Focus length" : "Break length");
+            int cur = (int)Math.Round(total.TotalMinutes);
+            int[] presets = mode == Mode.Focus ? new[] { 5, 10, 15, 20, 25, 30, 45, 60, 90 } : new[] { 1, 3, 5, 10, 15, 20 };
+            foreach (int p in presets)
+            {
+                int pp = p;
+                var it = new ToolStripMenuItem(p + " min");
+                it.Checked = cur == p;
+                it.Click += delegate { SetMinutes(pp, true); };
+                len.DropDownItems.Add(it);
+            }
+            len.DropDownItems.Add(new ToolStripSeparator());
+            var custom = new ToolStripMenuItem("Custom...");
+            custom.Click += delegate { AskMinutes(); };
+            len.DropDownItems.Add(custom);
+            len.DropDown.Renderer = menu.Renderer;
+            menu.Items.Add(len);
+
+            var theme = new ToolStripMenuItem("Theme");
+            for (int i = 0; i < Pal.ThemeNames.Length; i++)
+            {
+                int ti = i;
+                var it = new ToolStripMenuItem(Pal.ThemeNames[i]);
+                it.Checked = S.Theme == i;
+                it.Click += delegate { SetTheme(ti); };
+                theme.DropDownItems.Add(it);
+            }
+            theme.DropDown.Renderer = menu.Renderer;
+            menu.Items.Add(theme);
+            menu.Items.Add(new ToolStripSeparator());
+
+            MenuItem(docked ? "Expand from edge" : "Dock to " + SideName + " edge", "D", ToggleDock);
+            MenuItem("Mini mode", "M", ToggleCompact).Checked = compact && !docked;
+            MenuItem("Always on top", null, ToggleTopMost).Checked = S.AlwaysOnTop;
+            MenuItem("Settings...", null, OpenSettings);
+            menu.Items.Add(new ToolStripSeparator());
+            MenuItem(Visible ? "Hide to tray" : "Show timer", Visible ? "Esc" : null, ToggleVisible);
+            MenuItem("Exit", null, ExitApp);
+        }
+
+        ToolStripMenuItem MenuItem(string text, string keys, Action act)
+        {
+            var it = new ToolStripMenuItem(text);
+            if (keys != null) { it.ShortcutKeyDisplayString = keys; it.ShowShortcutKeys = true; }
+            it.Click += delegate { act(); };
+            menu.Items.Add(it);
+            return it;
+        }
+
+        // ---------------------------------------------------------- painting
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            Color mc = ModeColor;
+            g.Clear(flashOn ? Pal.Mix(Pal.Bg, mc, 0.30f) : Pal.Bg);
+            zones.Clear();
+            if (docked) PaintDocked(g, mc);
+            else if (compact) PaintCompact(g, mc);
+            else PaintFull(g, mc);
+            int rad = CornerRadius[S.Corners];
+            if (!dwmCorners)
+                using (var p = new Pen(Pal.Border))
+                using (var path = Gfx.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), rad * k))
+                    g.DrawPath(p, path);
+        }
+
+        void StatusLabel(out string label, out Color color)
+        {
+            label = mode == Mode.Focus ? "FOCUS" : "BREAK";
+            color = running ? ModeColor : Pal.Muted;
+            if (IsPaused) { label = "PAUSED"; color = Pal.Paused; }
+        }
+
+        // Thin bar: horizontal (fills left to right) or vertical (fills bottom to top).
+        void Bar(Graphics g, RectangleF track, bool vertical)
+        {
+            float th = vertical ? track.Width : track.Height;
+            Gfx.FillRound(g, track, th / 2, Pal.Track);
+            float frac = Elapsed;
+            if (frac <= 0) return;
+            if (vertical)
+            {
+                float fh = Math.Max(th, track.Height * frac);
+                Gfx.FillRound(g, new RectangleF(track.X, track.Bottom - fh, th, fh), th / 2, ProgressColor);
+            }
+            else Gfx.FillRound(g, new RectangleF(track.X, track.Y, Math.Max(th, track.Width * frac), th), th / 2, ProgressColor);
+        }
+
+        // Progress ring hugging a round button.
+        void Ring(Graphics g, RectangleF button)
+        {
+            float w = 3f * k, gap = 3.5f * k;
+            var r = RectangleF.Inflate(button, gap + w / 2, gap + w / 2);
+            using (var p = new Pen(Pal.Track, w)) g.DrawEllipse(p, r);
+            float frac = Elapsed;
+            if (frac <= 0.002f) return;
+            using (var p = new Pen(ProgressColor, w))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                if (frac >= 0.999f) g.DrawEllipse(p, r);
+                else g.DrawArc(p, r, -90, 360 * frac);
+            }
+        }
+
+        void PaintFull(Graphics g, Color mc)
+        {
+            int W = ClientSize.Width, H = ClientSize.Height;
+            float pad = 18 * k;
+            float dy = S.ShowTask ? 0 : -26 * k;
+
+            // ---- status row
+            string label; Color lc;
+            StatusLabel(out label, out lc);
+            float rowY = 21 * k, dotD = 7 * k;
+            using (var b = new SolidBrush(lc)) g.FillEllipse(b, pad, rowY - dotD / 2, dotD, dotD);
+            float lx = pad + dotD + 7 * k;
+            using (var sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                using (var b = new SolidBrush(lc)) g.DrawString(label, fLabel, b, lx, rowY + 0.5f * k, sf);
+                float lw = g.MeasureString(label, fLabel, PointF.Empty, sf).Width;
+                if (S.ShowDone && S.DoneToday > 0)
+                    using (var b = new SolidBrush(Pal.Dim))
+                        g.DrawString("·  " + S.DoneToday + " done today", fSmall, b, lx + lw + 7 * k, rowY + 0.5f * k, sf);
+            }
+
+            // ---- small icon buttons (top right)
+            float ib = 26 * k, ix = W - 10 * k - ib, iy = rowY - ib / 2;
+            IconButton(g, "close", "", ix, iy, ib, true); ix -= ib;
+            IconButton(g, "settings", "", ix, iy, ib, false); ix -= ib;
+            IconButton(g, "compact", "", ix, iy, ib, false); ix -= ib;
+            IconButton(g, "dock", S.DockSide == 1 ? "" : "", ix, iy, ib, false);
+
+            // ---- task row
+            if (S.ShowTask)
+            {
+                var tr = new RectangleF(pad - 8 * k, 35 * k, W - 2 * pad + 16 * k, 26 * k);
+                taskRect = Rectangle.Round(tr);
+                AddZone("task", taskRect);
+                if (editing || hover == "task") Gfx.FillRound(g, tr, 7 * k, Pal.Surface);
+                if (!editing)
+                {
+                    bool empty = string.IsNullOrEmpty(S.Task);
+                    using (var sf = new StringFormat(StringFormat.GenericTypographic))
+                    using (var b = new SolidBrush(empty ? Pal.Dim : Pal.Text))
+                    {
+                        sf.LineAlignment = StringAlignment.Center;
+                        sf.Trimming = StringTrimming.EllipsisCharacter;
+                        sf.FormatFlags |= StringFormatFlags.NoWrap;
+                        g.DrawString(empty ? "What's the one thing you're doing?" : S.Task,
+                            empty ? fTaskHint : fTask, b, new RectangleF(pad, tr.Y, tr.Width - 16 * k, tr.Height), sf);
+                    }
+                }
+            }
+
+            // ---- big time
+            string t = FaceText();
+            float cy = 92 * k + dy;
+            using (var sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                var sz = g.MeasureString(t, fTime, PointF.Empty, sf);
+                var timeRect = new RectangleF(pad - 8 * k, cy - 25 * k, sz.Width + 16 * k, 50 * k);
+                AddZone("time", Rectangle.Round(timeRect));
+                if (hover == "time" && !running) Gfx.FillRound(g, timeRect, 8 * k, Pal.Surface);
+                using (var b = new SolidBrush(Pal.Text)) g.DrawString(t, fTime, b, pad, cy - 1 * k, sf);
+            }
+
+            // ---- play / reset
+            float pd = 46 * k, rd = 36 * k;
+            float px = W - pad - pd - (S.Progress == 1 ? 4 * k : 0);
+            var playRect = new RectangleF(px, cy - pd / 2, pd, pd);
+            if (S.Progress == 1) Ring(g, playRect);
+            CircleButton(g, "play", running ? "" : "", px, cy - pd / 2, pd, mc, true);
+            if (S.ShowReset)
+                CircleButton(g, "reset", "", px - (S.Progress == 1 ? 16 : 10) * k - rd, cy - rd / 2, rd, mc, false);
+
+            // ---- progress bar
+            if (S.Progress == 0) Bar(g, new RectangleF(pad, H - 16 * k, W - 2 * pad, 4 * k), false);
+        }
+
+        void PaintCompact(Graphics g, Color mc)
+        {
+            int W = ClientSize.Width, H = ClientSize.Height;
+            bool bar = S.Progress == 0;
+            float pad = 15 * k, cy = bar ? (H - 4 * k) / 2f : H / 2f;
+            string label; Color lc;
+            StatusLabel(out label, out lc);
+
+            float dotD = 7 * k;
+            using (var b = new SolidBrush(lc)) g.FillEllipse(b, pad, cy - dotD / 2, dotD, dotD);
+
+            float pd = 32 * k;
+            float playX = W - (S.Progress == 1 ? 17 : 12) * k - pd;
+            string t = FaceText();
+            float tx = pad + dotD + 9 * k;
+            using (var sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                using (var b = new SolidBrush(Pal.Text)) g.DrawString(t, fTimeSmall, b, tx, cy + 1 * k, sf);
+                if (S.MiniShowTask)
+                {
+                    float tw = g.MeasureString(t, fTimeSmall, PointF.Empty, sf).Width;
+                    float x0 = tx + tw + 12 * k;
+                    bool empty = string.IsNullOrEmpty(S.Task);
+                    sf.Trimming = StringTrimming.EllipsisCharacter;
+                    sf.FormatFlags |= StringFormatFlags.NoWrap;
+                    using (var b = new SolidBrush(empty ? Pal.Dim : Pal.Muted))
+                        g.DrawString(empty ? "no task set" : S.Task, empty ? fTaskHint : fTask, b,
+                            new RectangleF(x0, cy - 12 * k, Math.Max(0, playX - 10 * k - x0), 24 * k), sf);
+                }
+            }
+            AddZone("time", new Rectangle(0, 0, (int)playX - Px(4), H));
+
+            var playRect = new RectangleF(playX, cy - pd / 2, pd, pd);
+            if (S.Progress == 1) Ring(g, playRect);
+            CircleButton(g, "play", running ? "" : "", playX, cy - pd / 2, pd, mc, true);
+
+            if (bar) Bar(g, new RectangleF(pad, H - 7 * k, W - 2 * pad, 3 * k), false);
+        }
+
+        void PaintDocked(Graphics g, Color mc)
+        {
+            if (IsStrip && !peek && !collapsing) { PaintStrip(g, mc); return; }
+            float ox = S.DockSide == 1 ? Px(DockOverlap) : 0;
+            float vw = DockW * k, cx = ox + vw / 2f;
+            string label; Color lc;
+            StatusLabel(out label, out lc);
+
+            float eb = 30 * k;
+            IconButton(g, "expand", S.DockSide == 1 ? "" : "", cx - eb / 2, 8 * k, eb, false);
+
+            float dd = 6 * k;
+            using (var b = new SolidBrush(lc)) g.FillEllipse(b, cx - dd / 2, 48 * k, dd, dd);
+
+            string big, small;
+            if (S.ShowSeconds)
+            {
+                int secs = (int)Math.Ceiling(Math.Max(0, remaining.TotalSeconds));
+                big = (secs / 60).ToString("00", CultureInfo.InvariantCulture);
+                small = (secs % 60).ToString("00", CultureInfo.InvariantCulture);
+            }
+            else { big = MinutesLeft.ToString(CultureInfo.InvariantCulture); small = "min"; }
+            using (var sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                using (var b = new SolidBrush(Pal.Text)) g.DrawString(big, fDockMin, b, cx, 74 * k, sf);
+                using (var b = new SolidBrush(Pal.Muted)) g.DrawString(small, fDockSec, b, cx, 95 * k, sf);
+            }
+            AddZone("time", new Rectangle((int)ox, Px(58), Px(DockW), Px(48)));
+
+            float y = 110 * k;
+            if (DockBar)
+            {
+                Bar(g, new RectangleF(cx - 2 * k, y, 4 * k, 32 * k), true);
+                y += 40 * k;
+            }
+            if (S.DockShowPlay)
+            {
+                float pd = (S.Progress == 1 ? 26 : 30) * k;
+                var pr = new RectangleF(cx - pd / 2, y + (32 * k - pd) / 2 + 2 * k, pd, pd);
+                if (S.Progress == 1) Ring(g, pr);
+                CircleButton(g, "play", running ? "" : "", pr.X, pr.Y, pd, mc, true);
+            }
+        }
+
+        // Collapsed slim strip: just a progress line hugging the screen edge.
+        void PaintStrip(Graphics g, Color mc)
+        {
+            int H = ClientSize.Height;
+            float ox = S.DockSide == 1 ? Px(DockOverlap) : 0;
+            float sw = StripW * k;
+            var track = new RectangleF(ox + 3 * k, 12 * k, sw - 6 * k, H - 24 * k);
+            if (running || IsPaused) Bar(g, track, true);
+            else Gfx.FillRound(g, track, track.Width / 2, Pal.Track);
+            using (var b = new SolidBrush(running ? mc : (IsPaused ? Pal.Paused : Pal.Muted)))
+                g.FillEllipse(b, ox + sw / 2 - 2.5f * k, 4 * k, 5 * k, 5 * k);
+            AddZone("strip", new Rectangle(0, 0, Width, H));
+        }
+
+        void IconButton(Graphics g, string id, string glyph, float x, float y, float d, bool danger)
+        {
+            var r = new RectangleF(x, y, d, d);
+            AddZone(id, Rectangle.Round(r));
+            bool hot = hover == id;
+            var inner = RectangleF.Inflate(r, -2 * k, -2 * k);
+            if (hot) Gfx.FillRound(g, inner, 6 * k, danger ? Pal.Danger : Pal.SurfaceHover);
+            else if (id == "expand") Gfx.FillRound(g, inner, 6 * k, Pal.Surface); // keep "expand" discoverable
+            Color fg = hot ? (danger ? Color.White : Pal.Text) : (id == "expand" ? Pal.Muted : Pal.Dim);
+            Gfx.Glyph(g, glyph, fIcon, fg, r);
+        }
+
+        void CircleButton(Graphics g, string id, string glyph, float x, float y, float d, Color mc, bool primary)
+        {
+            var r = new RectangleF(x, y, d, d);
+            AddZone(id, Rectangle.Round(r));
+            bool hot = hover == id, pressed = hot && mouseDown && downZone == id;
+            Color fill, fg;
+            if (primary)
+            {
+                fill = pressed ? Pal.Mix(mc, Color.Black, 0.15f) : hot ? Pal.Mix(mc, Color.White, 0.14f) : mc;
+                fg = Pal.On(mc);
+            }
+            else
+            {
+                fill = pressed ? Pal.Border : hot ? Pal.SurfaceHover : Pal.Surface;
+                fg = hot ? Pal.Text : Pal.Muted;
+            }
+            using (var b = new SolidBrush(fill)) g.FillEllipse(b, r);
+            var gr = r;
+            if (glyph == "") gr.X += 1.5f * k; // optical centring of the play triangle
+            Gfx.Glyph(g, glyph, primary ? (compact || docked ? fIconMid : fIconBig) : fIcon, fg, gr);
+        }
+
+        void AddZone(string id, Rectangle r) { zones.Add(new KeyValuePair<string, Rectangle>(id, r)); }
+
+        string ZoneAt(Point p)
+        {
+            for (int i = zones.Count - 1; i >= 0; i--)
+                if (zones[i].Value.Contains(p)) return zones[i].Key;
+            return null;
+        }
+
+        static bool IsButton(string z)
+        {
+            return z == "play" || z == "reset" || z == "close" || z == "settings" || z == "compact" || z == "dock" || z == "expand";
+        }
+
+        string TipFor(string z)
+        {
+            switch (z)
+            {
+                case "play": return running ? "Pause (Space)" : "Start (Space)";
+                case "reset": return "Reset (R)";
+                case "close": return "Hide to tray (Esc)";
+                case "settings": return "Settings";
+                case "compact": return "Mini mode (M)";
+                case "dock": return "Dock to the " + SideName + " edge (D)";
+                case "expand": return "Expand (D)";
+                case "task": return "Click to set your one task (T)";
+                case "strip": return "Hover to peek - double-click to expand";
+                case "time":
+                    if (docked) return "Drag to move along the edge - double-click to expand";
+                    return compact ? "Double-click to expand - scroll to change minutes" : "Click or scroll to change minutes";
+                default: return "";
+            }
+        }
+
+        // ---------------------------------------------------------- input
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (editing && !taskRect.Contains(e.Location)) CommitTask(true);
+            if (e.Button == MouseButtons.Left)
+            {
+                mouseDown = true;
+                downPt = e.Location;
+                downZone = ZoneAt(e.Location);
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dockDrag)
+            {
+                // Docked: slide along the edge only.
+                var wa = Screen.FromControl(this).WorkingArea;
+                Top = Math.Max(wa.Top, Math.Min(wa.Bottom - Height, Cursor.Position.Y - dragGrabY));
+                return;
+            }
+            if (mouseDown && !IsButton(downZone) &&
+                (Math.Abs(e.X - downPt.X) > 4 * k || Math.Abs(e.Y - downPt.Y) > 4 * k))
+            {
+                // Drag the window from anywhere that isn't a button.
+                mouseDown = false;
+                downZone = null;
+                if (docked)
+                {
+                    dockDrag = true;
+                    dragGrabY = downPt.Y;
+                    Capture = true;
+                    return;
+                }
+                Native.ReleaseCapture();
+                Native.SendMessage(Handle, 0xA1, new IntPtr(2), IntPtr.Zero); // WM_NCLBUTTONDOWN, HTCAPTION
+                SavePos();
+                return;
+            }
+            string z = ZoneAt(e.Location);
+            if (z != hover)
+            {
+                hover = z;
+                Cursor = z != null && z != "strip" ? Cursors.Hand : Cursors.Default;
+                tip.SetToolTip(this, TipFor(z));
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != null) { hover = null; Invalidate(); }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (dockDrag)
+            {
+                dockDrag = false;
+                Capture = false;
+                SavePos();
+                return;
+            }
+            if (e.Button == MouseButtons.Right) { menu.Show(this, e.Location); return; }
+            if (!mouseDown) return;
+            mouseDown = false;
+            string z = ZoneAt(e.Location), dz = downZone;
+            downZone = null;
+            Invalidate();
+            if (z != null && z == dz && e.Clicks <= 1) ZoneClick(z);
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (e.Button != MouseButtons.Left) return;
+            string z = ZoneAt(e.Location);
+            if (IsButton(z)) return;
+            if (docked) Undock();
+            else if (compact || z == null) ToggleCompact();
+        }
+
+        void ZoneClick(string z)
+        {
+            switch (z)
+            {
+                case "play": Toggle(); break;
+                case "reset": Reset(); break;
+                case "close": HideToTray(); break;
+                case "settings": OpenSettings(); break;
+                case "compact": ToggleCompact(); break;
+                case "dock": DockToEdge(); break;
+                case "expand": Undock(); break;
+                case "task": BeginEditTask(); break;
+                case "time": if (!running && !compact && !docked) AskMinutes(); break;
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (running || editing) return;
+            int step = (ModifierKeys & Keys.Shift) != 0 ? 5 : 1;
+            SetMinutes((int)Math.Round(total.TotalMinutes) + (e.Delta > 0 ? step : -step), false);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (editing) return;
+            switch (e.KeyCode)
+            {
+                case Keys.Space: Toggle(); e.Handled = true; break;
+                case Keys.R: Reset(); break;
+                case Keys.N: Skip(); break;
+                case Keys.M: ToggleCompact(); break;
+                case Keys.D: ToggleDock(); break;
+                case Keys.T: BeginEditTask(); break;
+                case Keys.Escape: HideToTray(); break;
+                case Keys.Up: if (!running) SetMinutes((int)Math.Round(total.TotalMinutes) + 1, false); break;
+                case Keys.Down: if (!running) SetMinutes((int)Math.Round(total.TotalMinutes) - 1, false); break;
+            }
+        }
+
+        protected override bool ProcessDialogKey(Keys keyData)
+        {
+            // Let Space/arrows reach OnKeyDown instead of being eaten as dialog keys.
+            if (!editing && (keyData == Keys.Space || keyData == Keys.Up || keyData == Keys.Down)) return false;
+            return base.ProcessDialogKey(keyData);
+        }
+    }
+}
