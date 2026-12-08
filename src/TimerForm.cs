@@ -95,6 +95,8 @@ namespace FocusTimer
             fadeTimer.Interval = 15;
             fadeTimer.Tick += delegate { FadeStep(); };
 
+            waveTimer.Interval = 33;
+            waveTimer.Tick += delegate { WaveStep(); };
             tick.Interval = 200;
             tick.Tick += delegate { OnTick(); };
             flashTimer.Interval = 280;
@@ -143,6 +145,12 @@ namespace FocusTimer
         {
             base.OnHandleCreated(e);
             ApplyCorners();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            UpdateWave();
         }
 
         protected override void OnShown(EventArgs e)
@@ -211,6 +219,7 @@ namespace FocusTimer
             if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), Top);
             else ApplySize(true);
             UpdatePoll();
+            UpdateWave();
             UpdateOpacity(true);
             trayBucket = -1;
             UpdateTray(true);
@@ -476,6 +485,7 @@ namespace FocusTimer
             lastSec = -1;
             Invalidate();
             UpdateTray(true);
+            UpdateWave();
         }
 
         // ---------------------------------------------------------- window actions
@@ -613,7 +623,7 @@ namespace FocusTimer
         const float DockW = 46, StripW = 10, DockOverlap = 10;
 
         bool IsStrip { get { return docked && S.DockStyle == 1; } }
-        bool DockBar { get { return S.Progress == 0 || (S.Progress == 1 && !S.DockShowPlay); } }
+        bool DockBar { get { return BarLike || (S.Progress == 1 && !S.DockShowPlay); } }
         float DockHeight { get { return 108 + (DockBar ? 40 : 0) + (S.DockShowPlay ? 40 : 0) + 4; } }
         float VisibleDockW { get { return IsStrip && !peek ? StripW : DockW; } }
 
@@ -689,6 +699,7 @@ namespace FocusTimer
             if (on)
             {
                 peek = true;
+                UpdateWave();
                 var target = DockedBounds(sc, Top);
                 Bounds = new Rectangle(target.X + outward, target.Y, target.Width, target.Height);
                 ApplyRegion();
@@ -941,8 +952,9 @@ namespace FocusTimer
         }
 
         // Thin bar: horizontal (fills left to right) or vertical (fills bottom to top).
-        void Bar(Graphics g, RectangleF track, bool vertical)
+        void Bar(Graphics g, RectangleF track, bool vertical, bool allowWave = true)
         {
+            if (allowWave && S.Progress == 3) { Wave(g, track, vertical); return; }
             float th = vertical ? track.Width : track.Height;
             Gfx.FillRound(g, track, th / 2, Pal.Track);
             float frac = Elapsed;
@@ -953,6 +965,78 @@ namespace FocusTimer
                 Gfx.FillRound(g, new RectangleF(track.X, track.Bottom - fh, th, fh), th / 2, ProgressColor);
             }
             else Gfx.FillRound(g, new RectangleF(track.X, track.Y, Math.Max(th, track.Width * frac), th), th / 2, ProgressColor);
+        }
+
+        // ---------------------------------------------------------- wave progress
+        // Elapsed time is a gently travelling sine line; the rest is a flat track.
+        // The wave flattens out when paused. The animation timer only runs while
+        // the wave is on screen and moving, and it repaints just the bar.
+        readonly Timer waveTimer = new Timer();
+        float wavePhase, waveAmp;
+        Rectangle waveRect;
+        DateTime waveLast;
+
+        bool BarLike { get { return S.Progress == 0 || S.Progress == 3; } }
+
+        bool WaveVisible
+        {
+            get { return S.Progress == 3 && Visible && (running || IsPaused) && !(IsStrip && !peek && !collapsing); }
+        }
+
+        void UpdateWave()
+        {
+            bool want = WaveVisible && (running || waveAmp > 0.01f);
+            if (!want && !running) waveAmp = 0;
+            if (want == waveTimer.Enabled) return;
+            waveLast = DateTime.UtcNow;
+            if (want) waveTimer.Start(); else waveTimer.Stop();
+        }
+
+        void WaveStep()
+        {
+            DateTime now = DateTime.UtcNow;
+            float dt = Math.Min(0.1f, (float)(now - waveLast).TotalSeconds);
+            waveLast = now;
+            if (running) wavePhase = (wavePhase + dt * 5.5f) % (float)(Math.PI * 2);
+            float target = running ? 1f : 0f;
+            waveAmp += Math.Sign(target - waveAmp) * Math.Min(Math.Abs(target - waveAmp), dt * 3f);
+            if (!waveRect.IsEmpty) Invalidate(waveRect);
+            if (!WaveVisible || (!running && waveAmp <= 0.001f)) { waveAmp = running ? waveAmp : 0; waveTimer.Stop(); }
+        }
+
+        void Wave(Graphics g, RectangleF track, bool vertical)
+        {
+            float len = vertical ? track.Height : track.Width;
+            float th = Math.Max(2f, (vertical ? track.Width : track.Height) * 0.8f);
+            float amp = (vertical ? 2f : 2.6f) * k * waveAmp;
+            float lambda = (vertical ? 9f : 14f) * k, gap = 4f * k;
+            float fl = len * Elapsed;
+            float cx = track.X + track.Width / 2, cy = track.Y + track.Height / 2;
+            Func<float, float, PointF> at = (t, off) => vertical
+                ? new PointF(cx + off, track.Bottom - t)
+                : new PointF(track.X + t, cy + off);
+
+            using (var pen = new Pen(Pal.Track, th) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                float rs = fl > 0 ? Math.Min(len, fl + gap + th) : 0;
+                if (len - rs > 0.5f) g.DrawLine(pen, at(rs, 0), at(len, 0));
+            }
+            waveRect = Rectangle.Round(RectangleF.Inflate(track, vertical ? amp + 4 * k : 2 * k, vertical ? 2 * k : amp + 4 * k));
+            waveRect.Inflate(Px(3), Px(3));
+            if (fl < 0.5f) return;
+
+            float step = Math.Max(1f, 1.5f * k), ramp = lambda / 2;
+            int n = Math.Max(2, (int)Math.Ceiling(fl / step) + 1);
+            var pts = new PointF[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = Math.Min(fl, i * step);
+                float env = Math.Min(1f, Math.Min(t / ramp, 1f));
+                float off = amp * env * (float)Math.Sin(2 * Math.PI * t / lambda - wavePhase);
+                pts[i] = at(t, off);
+            }
+            using (var pen = new Pen(ProgressColor, th) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(pen, pts);
         }
 
         // Progress ring hugging a round button.
@@ -1046,13 +1130,13 @@ namespace FocusTimer
                 CircleButton(g, "reset", "", px - (S.Progress == 1 ? 16 : 10) * k - rd, cy - rd / 2, rd, mc, false);
 
             // ---- progress bar
-            if (S.Progress == 0) Bar(g, new RectangleF(pad, H - 16 * k, W - 2 * pad, 4 * k), false);
+            if (BarLike) Bar(g, new RectangleF(pad, H - 16 * k, W - 2 * pad, 4 * k), false);
         }
 
         void PaintCompact(Graphics g, Color mc)
         {
             int W = ClientSize.Width, H = ClientSize.Height;
-            bool bar = S.Progress == 0;
+            bool bar = BarLike;
             float pad = 15 * k, cy = bar ? (H - 4 * k) / 2f : H / 2f;
             string label; Color lc;
             StatusLabel(out label, out lc);
@@ -1142,7 +1226,7 @@ namespace FocusTimer
             float ox = S.DockSide == 1 ? Px(DockOverlap) : 0;
             float sw = StripW * k;
             var track = new RectangleF(ox + 3 * k, 12 * k, sw - 6 * k, H - 24 * k);
-            if (running || IsPaused) Bar(g, track, true);
+            if (running || IsPaused) Bar(g, track, true, false);
             else Gfx.FillRound(g, track, track.Width / 2, Pal.Track);
             using (var b = new SolidBrush(running ? mc : (IsPaused ? Pal.Paused : Pal.Muted)))
                 g.FillEllipse(b, ox + sw / 2 - 2.5f * k, 4 * k, 5 * k, 5 * k);

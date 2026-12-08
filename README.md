@@ -40,7 +40,7 @@ Every change previews live on the timer. **Cancel** undoes it.
   - **Accent:** 8 accent colours, or pick any colour with **+**.
   - **Size:** Small, Normal or Large.
   - **Clock font:** Thin, Classic, Bold or Mono.
-  - **Progress:** a bar, a ring around the play button, or hidden.
+  - **Progress:** a bar, a **wave** (an animated squiggle that flattens when paused), a ring around the play button, or hidden.
   - **Corners:** Round, Soft or Square.
   - **Opacity.**
   - **Show/hide:** the task line, the reset button, sessions done today, and seconds (whole minutes is calmer).

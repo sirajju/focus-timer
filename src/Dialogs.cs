@@ -124,6 +124,8 @@ namespace FocusTimer
         Label previewLink;
         // Appearance tab
         Segmented sTheme, sScale, sFont, sProgress, sCorners;
+        // Stored progress values (0 bar, 1 ring, 2 hidden, 3 wave) vs. the order shown in the picker.
+        static readonly int[] ProgressToShown = { 0, 2, 3, 1 }, ShownToProgress = { 0, 3, 1, 2 };
         TrackBar opacity;
         Label opVal;
         Toggle tShowTask, tShowReset, tShowDone, tShowSeconds, tDim;
@@ -229,7 +231,7 @@ namespace FocusTimer
             Section("TIMER FACE", ref y);
             sScale = SegRow("Size", new[] { "Small", "Normal", "Large" }, Draft.UiScale, ref y);
             sFont = SegRow("Clock font", new[] { "Thin", "Classic", "Bold", "Mono" }, Draft.TimeFont, ref y);
-            sProgress = SegRow("Progress", new[] { "Bar", "Ring", "Hidden" }, Draft.Progress, ref y);
+            sProgress = SegRow("Progress", new[] { "Bar", "Wave", "Ring", "Hidden" }, ProgressToShown[Draft.Progress], ref y);
             sCorners = SegRow("Corners", new[] { "Round", "Soft", "Square" }, Draft.Corners, ref y);
 
             Lbl("Opacity", 20, y + 6, Ui.Text, 9f, false);
@@ -364,7 +366,7 @@ namespace FocusTimer
             Draft.Accent = accent;
             Draft.UiScale = sScale.Index;
             Draft.TimeFont = sFont.Index;
-            Draft.Progress = sProgress.Index;
+            Draft.Progress = ShownToProgress[sProgress.Index];
             Draft.Corners = sCorners.Index;
             Draft.Opacity = opacity.Value;
             Draft.ShowTask = tShowTask.Checked;

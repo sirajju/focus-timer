@@ -20,7 +20,7 @@ namespace FocusTimer
         public int CustomAccent = 0x8B7CF6;
         public int UiScale = 1;        // 0 small, 1 normal, 2 large
         public int TimeFont = 1;       // 0 thin, 1 classic, 2 bold, 3 mono
-        public int Progress = 0;       // 0 bar, 1 ring, 2 hidden
+        public int Progress = 0;       // 0 bar, 1 ring, 2 hidden, 3 wave
         public int Corners = 0;        // 0 round, 1 soft, 2 square
         public int Opacity = 97;
         public bool ShowTask = true, ShowReset = true, ShowDone = true, ShowSeconds = true, DimIdle = false;
@@ -89,7 +89,7 @@ namespace FocusTimer
             s.CustomAccent = Hex(d, "CustomAccent", s.CustomAccent);
             s.UiScale = Int(d, "UiScale", s.UiScale, 0, 2);
             s.TimeFont = Int(d, "TimeFont", s.TimeFont, 0, 3);
-            s.Progress = Int(d, "Progress", s.Progress, 0, 2);
+            s.Progress = Int(d, "Progress", s.Progress, 0, 3);
             s.Corners = Int(d, "Corners", s.Corners, 0, 2);
             s.Opacity = Int(d, "Opacity", s.Opacity, 40, 100);
             s.ShowTask = Bool(d, "ShowTask", s.ShowTask);
