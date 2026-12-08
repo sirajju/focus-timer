@@ -1,18 +1,25 @@
 # Focus Timer
 
+<p align="center">
+  <a href="https://github.com/sirajju/focus-timer/releases/latest/download/FocusTimer.exe"><img src="https://img.shields.io/badge/%E2%AC%87%20Download-FocusTimer.exe%20%C2%B7%20210%20KB%20%C2%B7%20Windows%2010%2F11-8B7CF6?style=for-the-badge" alt="Download FocusTimer.exe (210 KB, Windows 10/11)" height="40"></a>
+  <br><sub>Always the latest version · <a href="https://github.com/sirajju/focus-timer/releases">all releases and checksums</a></sub>
+</p>
+
 [![Latest release](https://img.shields.io/github/v/release/sirajju/focus-timer?label=download)](https://github.com/sirajju/focus-timer/releases/latest)
 [![Release build](https://github.com/sirajju/focus-timer/actions/workflows/release.yml/badge.svg)](https://github.com/sirajju/focus-timer/actions/workflows/release.yml)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
-![Size](https://img.shields.io/badge/exe-~180%20KB-informational)
+![Size](https://img.shields.io/badge/exe-~210%20KB-informational)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A tiny floating countdown that keeps you on **one task at a time**.
-It's a single ~180 KB `.exe` that installs itself in a click (or runs portable), and it idles at only a few MB of RAM.
+It's a single ~210 KB `.exe` that installs itself in a click (or runs portable), and it idles at about 4 MB of RAM (Task Manager's *Memory* column).
+
+![Demo: the timer floats above a document and counts down with a wave, docks into a tab on the right edge, becomes an island at the top of the screen that opens on hover and slides along the top, then a sprout character celebrates the finished session](docs/demo.gif)
 
 ![Focus Timer styles: full timer with wave, ring and bar progress; mini pill; docked edge tabs](docs/screenshot.png)
 
 ## Download
-Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. It needs only the .NET Framework 4.x that ships with Windows 10/11.
+[Download `FocusTimer.exe`](https://github.com/sirajju/focus-timer/releases/latest/download/FocusTimer.exe) (always the latest release) and run it. It needs only the .NET Framework 4.x that ships with Windows 10/11.
 On first run it offers to **install** itself for your Windows account (no admin rights): it goes to `%LOCALAPPDATA%\Programs\FocusTimer`, with a Start menu entry and an uninstall entry in *Settings > Apps*. Choose *Just run it* to keep it portable; you can install later from the right-click menu or *Settings > About*.
 Windows SmartScreen may warn the first time because the exe isn't code-signed yet: click *More info → Run anyway*.
 
