@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Focus Timer")]
 [assembly: System.Reflection.AssemblyProduct("Focus Timer")]
 [assembly: System.Reflection.AssemblyDescription("Floating single-task focus countdown")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.2.0")]
 
 namespace FocusTimer
 {
