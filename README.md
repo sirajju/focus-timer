@@ -1,7 +1,15 @@
 # Focus Timer
 
+[![Latest release](https://img.shields.io/github/v/release/sirajju/focus-timer?label=download)](https://github.com/sirajju/focus-timer/releases/latest)
+[![Release build](https://github.com/sirajju/focus-timer/actions/workflows/release.yml/badge.svg)](https://github.com/sirajju/focus-timer/actions/workflows/release.yml)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+![Size](https://img.shields.io/badge/exe-~130%20KB-informational)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 A tiny floating countdown that keeps you on **one task at a time**.
 It's a single ~130 KB `.exe` with nothing to install, and it idles at only a few MB of RAM.
+
+![Focus Timer styles: full timer with wave, ring and bar progress; mini pill; docked edge tabs](docs/screenshot.png)
 
 ## Download
 Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. There's no installer; it needs only the .NET Framework 4.x that ships with Windows 10/11.
@@ -71,3 +79,6 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 The tag's version is stamped into the exe. To rebuild an existing tag, run the **Release** workflow by hand from the Actions tab.
+
+## License
+[MIT](LICENSE)
