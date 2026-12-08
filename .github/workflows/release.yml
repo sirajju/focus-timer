@@ -1,0 +1,64 @@
+name: Release
+
+# Push a version tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`) to build
+# FocusTimer.exe on Windows and publish it as a GitHub Release.
+# It can also be started by hand from the Actions tab to (re)build an existing tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release, e.g. v1.2.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Stamp version from tag
+        shell: pwsh
+        run: |
+          $v = $env:TAG.TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag '$env:TAG' is not vMAJOR.MINOR.PATCH" }
+          $app = 'src/App.cs'
+          (Get-Content $app -Raw) -replace 'Version\("[\d.]+"\)', "Version(`"$v.0`")" | Set-Content $app -NoNewline
+          Select-String -Path $app -Pattern 'Version\('
+
+      - name: Build
+        shell: cmd
+        run: call .\build.cmd
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item FocusTimer.exe dist/FocusTimer.exe
+          Compress-Archive -Path FocusTimer.exe, README.md -DestinationPath "dist/FocusTimer-$env:TAG.zip"
+          Get-ChildItem dist | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+          (Get-Item FocusTimer.exe).VersionInfo.FileVersion
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG (Get-ChildItem dist).FullName --clobber
+          } else {
+            gh release create $env:TAG (Get-ChildItem dist).FullName --verify-tag --generate-notes --title "Focus Timer $env:TAG"
+          }
+          exit $LASTEXITCODE

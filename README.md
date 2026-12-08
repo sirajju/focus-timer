@@ -1,7 +1,12 @@
 # Focus Timer
 
 A tiny floating countdown that keeps you on **one task at a time**.
-It's a single ~100 KB `.exe` with nothing to install, and it idles at only a few MB of RAM.
+It's a single ~130 KB `.exe` with nothing to install, and it idles at only a few MB of RAM.
+
+## Download
+Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. There's no installer; it needs only the .NET Framework 4.x that ships with Windows 10/11.
+Windows SmartScreen may warn the first time because the exe isn't code-signed: click *More info → Run anyway*.
+Each release also lists SHA-256 checksums.
 
 ## Use it
 - **Start:** Start Menu → *Focus Timer*, or run `FocusTimer.exe`.
@@ -58,3 +63,11 @@ Settings are stored in `%APPDATA%\FocusTimer\settings.ini`. *Launch with Windows
 
 ## Rebuild
 Run `build.cmd`. It uses the C# compiler built into Windows (.NET Framework 4.x), so there's nothing to install.
+
+## Releasing
+Push a version tag, and GitHub Actions builds the exe and publishes a release with it:
+```
+git tag v1.1.0
+git push origin v1.1.0
+```
+The tag's version is stamped into the exe. To rebuild an existing tag, run the **Release** workflow by hand from the Actions tab.
