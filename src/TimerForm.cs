@@ -235,8 +235,11 @@ namespace FocusTimer
             fIcon = new Font(icoFam, 8f * s);
             fIconMid = new Font(icoFam, 10f * s);
             fIconBig = new Font(icoFam, 12f * s);
+            // Control.Font ignores a font that's equal by value and keeps the old object, which we
+            // dispose next: clear it first so the task box always holds the new one.
+            taskBox.Font = null;
             taskBox.Font = fTask;
-            foreach (var f in old) if (f != null) f.Dispose();
+            foreach (var f in old) if (f != null && !ReferenceEquals(f, taskBox.Font)) f.Dispose();
         }
 
         // Re-applies every appearance preference. Used after Settings and for live preview.
