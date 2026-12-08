@@ -36,6 +36,10 @@ namespace FocusTimer
         public int X = int.MinValue, Y = int.MinValue, DockY = int.MinValue, DoneToday = 0;
         public string Task = "", DoneDate = "";
 
+        // ---- session in progress, saved on exit so a restart picks up where it left off
+        public int SessMode = 0, SessTotal = 0, SessLeft = 0;   // SessTotal 0 = nothing to resume
+        public long SessEnd = 0;                                // UTC ticks when running, 0 when paused
+
         public static string Dir
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FocusTimer"); }
@@ -108,6 +112,11 @@ namespace FocusTimer
             s.DoneToday = Int(d, "DoneToday", s.DoneToday, 0, int.MaxValue);
             s.DoneDate = Str(d, "DoneDate", s.DoneDate);
             s.Task = Str(d, "Task", s.Task);
+            s.SessMode = Int(d, "SessMode", 0, 0, 1);
+            s.SessTotal = Int(d, "SessTotal", 0, 0, 600 * 60);
+            s.SessLeft = Int(d, "SessLeft", 0, 0, 600 * 60);
+            long end;
+            s.SessEnd = long.TryParse(Str(d, "SessEnd", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out end) && end > 0 ? end : 0;
             return s;
         }
 
@@ -132,6 +141,11 @@ namespace FocusTimer
                 Put(sb, "X", X); Put(sb, "Y", Y); Put(sb, "DockY", DockY);
                 Put(sb, "DoneToday", DoneToday);
                 sb.AppendLine("DoneDate=" + DoneDate);
+                if (SessTotal > 0)
+                {
+                    Put(sb, "SessMode", SessMode); Put(sb, "SessTotal", SessTotal); Put(sb, "SessLeft", SessLeft);
+                    sb.AppendLine("SessEnd=" + SessEnd.ToString(CultureInfo.InvariantCulture));
+                }
                 sb.AppendLine("Task=" + (Task ?? "").Replace("\r", " ").Replace("\n", " "));
                 File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
             }

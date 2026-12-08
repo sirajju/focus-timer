@@ -84,6 +84,7 @@ namespace FocusTimer
             BuildFonts();
 
             total = remaining = Length(mode);
+            RestoreSession();
             compact = S.Compact;
             docked = S.Docked;
 
@@ -148,7 +149,7 @@ namespace FocusTimer
         {
             base.OnShown(e);
             if (Settings.StartupEnabled) Settings.SetStartup(true); // keep the path fresh if the exe moved
-            if (S.AutoStartOnLaunch) Start();
+            if (resumeRunning || S.AutoStartOnLaunch) Start();
             var t = new Timer { Interval = 1500 };
             t.Tick += delegate { t.Stop(); t.Dispose(); Native.TrimMemory(); };
             t.Start();
@@ -323,6 +324,40 @@ namespace FocusTimer
             if (S.ShowSeconds) return Format(remaining);
             int m = MinutesLeft;
             return m >= 60 ? string.Format("{0}h {1:00}m", m / 60, m % 60) : m + "m";
+        }
+
+        // ---------------------------------------------------------- session resume
+        bool resumeRunning;
+
+        // Picks up a session saved on the last exit: a running countdown keeps counting
+        // against its original end time, a paused one comes back paused.
+        void RestoreSession()
+        {
+            if (S.SessTotal <= 0) return;
+            Mode m = S.SessMode == 1 ? Mode.Break : Mode.Focus;
+            TimeSpan t = TimeSpan.FromSeconds(S.SessTotal), left;
+            if (S.SessEnd > 0)
+            {
+                left = new DateTime(S.SessEnd, DateTimeKind.Utc) - DateTime.UtcNow;
+                resumeRunning = left > TimeSpan.Zero;
+            }
+            else left = TimeSpan.FromSeconds(Math.Min(S.SessLeft, S.SessTotal));
+            if (left > TimeSpan.Zero)
+            {
+                mode = m;
+                total = t;
+                remaining = left > t ? t : left;
+            }
+            S.SessTotal = 0; S.SessEnd = 0; S.SessLeft = 0;
+        }
+
+        void CaptureSession()
+        {
+            bool active = running || IsPaused;
+            S.SessTotal = active ? (int)Math.Ceiling(total.TotalSeconds) : 0;
+            S.SessMode = mode == Mode.Break ? 1 : 0;
+            S.SessEnd = running ? endUtc.Ticks : 0;
+            S.SessLeft = running ? 0 : (int)Math.Ceiling(remaining.TotalSeconds);
         }
 
         // ---------------------------------------------------------- timer logic
@@ -518,6 +553,7 @@ namespace FocusTimer
                 return;
             }
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            CaptureSession();
             S.Save();
             tray.Visible = false;
             tray.Dispose();
