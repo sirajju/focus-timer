@@ -458,7 +458,7 @@ namespace FocusTimer
             if (S.HeadsUp && !headsUpDone && mode == Mode.Focus && total.TotalSeconds > 120 && remaining.TotalSeconds <= 60)
             {
                 headsUpDone = true;
-                Sounds.PlayHeadsUp();
+                Sounds.PlayHeadsUp(S);
             }
             int sec = (int)Math.Ceiling(remaining.TotalSeconds);
             if (sec != lastSec)
@@ -492,7 +492,7 @@ namespace FocusTimer
             headsUpDone = false;
             idleSince = DateTime.UtcNow;
 
-            if (S.PlaySound) Sounds.PlayEnd(S);
+            if (S.PlaySound) Sounds.PlayEnd(S, finished == Mode.Focus);
             int breakMin = (int)Math.Round(total.TotalMinutes);
             string breakText = "a " + breakMin + "-minute " + (longBreak ? "long break" : "break");
             string next = queue.Next;

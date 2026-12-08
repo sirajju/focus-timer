@@ -19,7 +19,11 @@ namespace FocusTimer
         // ---- alerts
         public int SoundChoice = 0;    // Sounds.Names
         public string SoundFile = "";  // custom .wav
+        public int BreakSoundChoice = 0;   // sound when a break ends (Sounds.Names)
+        public string BreakSoundFile = "";
         public bool HeadsUp = false;   // quiet cue a minute before the end
+        public int HeadsUpChoice = 0;      // Sounds.HeadsUpNames
+        public string HeadsUpFile = "";
         public int NudgeMinutes = 0;   // pulse the play button after this long idle; 0 = off
 
         // ---- app
@@ -68,7 +72,8 @@ namespace FocusTimer
             AutoStartOnLaunch = o.AutoStartOnLaunch; AutoStartNext = o.AutoStartNext;
             PlaySound = o.PlaySound; AlwaysOnTop = o.AlwaysOnTop; Celebrate = o.Celebrate;
             Presets = o.Presets; LongBreakMinutes = o.LongBreakMinutes; LongBreakEvery = o.LongBreakEvery;
-            SoundChoice = o.SoundChoice; SoundFile = o.SoundFile; HeadsUp = o.HeadsUp; NudgeMinutes = o.NudgeMinutes;
+            SoundChoice = o.SoundChoice; SoundFile = o.SoundFile; HeadsUp = o.HeadsUp;
+            BreakSoundChoice = o.BreakSoundChoice; BreakSoundFile = o.BreakSoundFile; HeadsUpChoice = o.HeadsUpChoice; HeadsUpFile = o.HeadsUpFile; NudgeMinutes = o.NudgeMinutes;
             CheckUpdates = o.CheckUpdates;
             Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; UiScale = o.UiScale;
             TimeFont = o.TimeFont; Progress = o.Progress; Corners = o.Corners; Opacity = o.Opacity;
@@ -104,6 +109,11 @@ namespace FocusTimer
             s.SoundChoice = Int(d, "SoundChoice", s.SoundChoice, 0, Sounds.Names.Length - 1);
             s.SoundFile = Str(d, "SoundFile", s.SoundFile);
             s.HeadsUp = Bool(d, "HeadsUp", s.HeadsUp);
+            // Older settings had one sound for everything: the break sound starts out the same.
+            s.BreakSoundChoice = Int(d, "BreakSoundChoice", s.SoundChoice, 0, Sounds.Names.Length - 1);
+            s.BreakSoundFile = Str(d, "BreakSoundFile", s.SoundFile);
+            s.HeadsUpChoice = Int(d, "HeadsUpChoice", s.HeadsUpChoice, 0, Sounds.HeadsUpNames.Length - 1);
+            s.HeadsUpFile = Str(d, "HeadsUpFile", s.HeadsUpFile);
             s.NudgeMinutes = Int(d, "NudgeMinutes", s.NudgeMinutes, 0, 120);
             s.CheckUpdates = Bool(d, "CheckUpdates", s.CheckUpdates);
             s.InstallPrompted = Bool(d, "InstallPrompted", s.InstallPrompted);
@@ -160,6 +170,10 @@ namespace FocusTimer
                 Put(sb, "LongBreakMinutes", LongBreakMinutes); Put(sb, "LongBreakEvery", LongBreakEvery);
                 Put(sb, "SoundChoice", SoundChoice);
                 sb.AppendLine("SoundFile=" + (SoundFile ?? ""));
+                Put(sb, "BreakSoundChoice", BreakSoundChoice);
+                sb.AppendLine("BreakSoundFile=" + (BreakSoundFile ?? ""));
+                Put(sb, "HeadsUpChoice", HeadsUpChoice);
+                sb.AppendLine("HeadsUpFile=" + (HeadsUpFile ?? ""));
                 Put(sb, "HeadsUp", HeadsUp); Put(sb, "NudgeMinutes", NudgeMinutes);
                 Put(sb, "CheckUpdates", CheckUpdates); Put(sb, "InstallPrompted", InstallPrompted);
                 sb.AppendLine("LastUpdateCheck=" + LastUpdateCheck.ToString(CultureInfo.InvariantCulture));

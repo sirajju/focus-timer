@@ -32,7 +32,7 @@ Each release also lists SHA-256 checksums.
 - **×** hides it to the tray (the tray icon is a live progress ring). Right-click the tray icon → *Exit* to quit.
 
 When time is up you get:
-- a **sound**: Alarm, Chimes, Tada, Ring, or any `.wav` of your own (*Settings > Alerts*), plus an optional quiet heads-up a minute before the end
+- a **sound**: Alarm, Chimes, Tada, Ring, or any `.wav` of your own (*Settings > Alerts*). Focus ending and break ending each get their own sound, and there's an optional heads-up a minute before focus ends (a soft built-in cue or your own `.wav`)
 - a **Windows notification**
 - the timer window **flashing** and jumping to the front
 - a **celebration**: a shaded, pseudo-3D sprout character pops up from the bottom-centre of the screen (clear of Windows notifications), bounces, waves and throws flipping confetti with a speech bubble. Click it to dismiss it. It runs for about 7 seconds, then its window is destroyed, so idle RAM is unaffected.
@@ -60,7 +60,7 @@ Then it moves to a break (and back to focus afterwards). The sound and the celeb
 Every change previews live on the timer. **Cancel** undoes it.
 
 - **Timer:** focus, break and long-break length, how often long breaks come, your presets, start counting when the app opens, auto-start the next session, launch with Windows, always on top.
-- **Alerts:** the sound (built-in or your own `.wav`, with **Test**), the heads-up sound, the celebration (with **Preview**), gentle nudges.
+- **Alerts:** separate sounds for *focus done*, *break over* and the heads-up (built-in or your own `.wav`, each with **Test**), the celebration (with **Preview**), gentle nudges.
 - **Appearance:**
   - **Theme:** Dark, Midnight (OLED black), Slate or Light.
   - **Accent:** 8 accent colours, or pick any colour with **+**.

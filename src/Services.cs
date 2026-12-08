@@ -44,10 +44,25 @@ namespace FocusTimer
             catch { }
         }
 
-        public static void PlayEnd(Settings s) { Play(PathFor(s.SoundChoice, s.SoundFile)); }
+        // focusEnded: true when a focus session just finished (break starts), false when a break finished.
+        public static void PlayEnd(Settings s, bool focusEnded)
+        {
+            Play(focusEnded ? PathFor(s.SoundChoice, s.SoundFile) : PathFor(s.BreakSoundChoice, s.BreakSoundFile));
+        }
 
-        // A short, quiet cue a minute before the end.
-        public static void PlayHeadsUp() { Play(Media("Windows Notify System Generic.wav")); }
+        // The cue a minute before a focus session ends. Quiet built-ins, or your own .wav.
+        public static readonly string[] HeadsUpNames = { "Soft", "Ding", "Chimes", "Custom" };
+        static readonly string[] HeadsUpFiles = { "Windows Notify System Generic.wav", "Windows Ding.wav", "chimes.wav" };
+        public const int HeadsUpCustom = 3;
+
+        public static string HeadsUpPath(int choice, string custom)
+        {
+            if (choice == HeadsUpCustom && !string.IsNullOrEmpty(custom) && File.Exists(custom)) return custom;
+            if (choice < 0 || choice >= HeadsUpFiles.Length) choice = 0;
+            return Media(HeadsUpFiles[choice]);
+        }
+
+        public static void PlayHeadsUp(Settings s) { Play(HeadsUpPath(s.HeadsUpChoice, s.HeadsUpFile)); }
     }
 
     // ------------------------------------------------------------------ authenticode

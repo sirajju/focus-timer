@@ -127,9 +127,18 @@ namespace FocusTimer
         Toggle tLaunch, tNext, tStartup, tTop;
         // Alerts tab
         Toggle tSound, tHeadsUp, tCelebrate;
-        Segmented sSound, sNudge;
-        Label soundFileLbl;
-        string soundFile;
+        Segmented sNudge;
+        SoundSlot focusSound, breakSound, headsUpSound;
+
+        // One sound picker: built-in choices plus a custom .wav.
+        sealed class SoundSlot
+        {
+            public Segmented Seg;
+            public Label FileLbl;
+            public string FilePath;
+            public int Custom;
+            public Func<int, string, string> Resolve;
+        }
         static readonly int[] NudgeValues = { 0, 5, 10, 20 };
         // Appearance tab
         Segmented sTheme, sScale, sFont, sProgress, sCorners;
@@ -153,7 +162,6 @@ namespace FocusTimer
             this.checkNow = checkNow;
             this.install = install;
             accent = draft.Accent;
-            soundFile = draft.SoundFile;
             SuspendLayout();
             Text = "Focus Timer Settings";
 
@@ -224,19 +232,10 @@ namespace FocusTimer
             int y = 4;
             Section("WHEN TIME IS UP", ref y);
             tSound = ToggleRow("Play a sound", Draft.PlaySound, ref y);
-            sSound = SegRow("Sound", Sounds.Names, Draft.SoundChoice, ref y);
-            sSound.Changed += delegate { if (!loading && sSound.Index == Sounds.CustomIndex && !File.Exists(soundFile ?? "")) PickSound(); UpdateSoundFile(); };
-            soundFileLbl = Lbl("", 20, y + 7, Ui.Dim, 8f, false);
-            soundFileLbl.AutoSize = false;
-            soundFileLbl.Size = new Size(W - 40 - 200, 18);
-            soundFileLbl.AutoEllipsis = true;
-            var choose = Btn("Choose .wav...", false, Pal.Accent(accent), W - 20 - 76 - 8 - 112, y, 112);
-            choose.Click += delegate { PickSound(); };
-            var test = Btn("Test", false, Pal.Accent(accent), W - 20 - 76, y, 76);
-            test.Click += delegate { Sounds.Play(Sounds.PathFor(sSound.Index, soundFile)); };
-            UpdateSoundFile();
-            y += 44;
-            tHeadsUp = ToggleRow("Quiet heads-up sound 1 minute before the end", Draft.HeadsUp, ref y);
+            focusSound = SoundRow("Focus done", Sounds.Names, Sounds.CustomIndex, Draft.SoundChoice, Draft.SoundFile, Sounds.PathFor, ref y);
+            breakSound = SoundRow("Break over", Sounds.Names, Sounds.CustomIndex, Draft.BreakSoundChoice, Draft.BreakSoundFile, Sounds.PathFor, ref y);
+            tHeadsUp = ToggleRow("Heads-up sound 1 minute before focus ends", Draft.HeadsUp, ref y);
+            headsUpSound = SoundRow("Heads-up", Sounds.HeadsUpNames, Sounds.HeadsUpCustom, Draft.HeadsUpChoice, Draft.HeadsUpFile, Sounds.HeadsUpPath, ref y);
             tCelebrate = ToggleRow("Celebration animation", Draft.Celebrate, ref y);
             Link("Preview", W - 20 - 38 - 64, y - 32, () => { if (celebratePreview != null) celebratePreview(Pal.Accent(accent)); });
             y += 6;
@@ -433,27 +432,47 @@ namespace FocusTimer
         }
 
         // ---------------------------------------------------------- behaviour
-        void PickSound()
+        SoundSlot SoundRow(string title, string[] names, int custom, int choice, string file, Func<int, string, string> resolve, ref int y)
+        {
+            var s = new SoundSlot { FilePath = file ?? "", Custom = custom, Resolve = resolve };
+            s.Seg = SegRow(title, names, choice, ref y);
+            y -= 4;
+            s.Seg.Changed += delegate { if (!loading && s.Seg.Index == s.Custom && !File.Exists(s.FilePath)) PickSound(s); UpdateSoundFile(s); };
+            s.FileLbl = Lbl("", 20, y + 7, Ui.Dim, 8f, false);
+            s.FileLbl.AutoSize = false;
+            s.FileLbl.Size = new Size(W - 40 - 200, 18);
+            s.FileLbl.AutoEllipsis = true;
+            s.FileLbl.UseMnemonic = false;
+            var choose = Btn("Choose .wav...", false, Pal.Accent(accent), W - 20 - 76 - 8 - 112, y, 112);
+            choose.Click += delegate { PickSound(s); };
+            var test = Btn("Test", false, Pal.Accent(accent), W - 20 - 76, y, 76);
+            test.Click += delegate { Sounds.Play(s.Resolve(s.Seg.Index, s.FilePath)); };
+            UpdateSoundFile(s);
+            y += 44;
+            return s;
+        }
+
+        void PickSound(SoundSlot s)
         {
             using (var fd = new OpenFileDialog { Filter = "Sounds (*.wav)|*.wav", Title = "Choose a sound" })
             {
-                try { if (!string.IsNullOrEmpty(soundFile)) fd.InitialDirectory = Path.GetDirectoryName(soundFile); } catch { }
+                try { if (!string.IsNullOrEmpty(s.FilePath)) fd.InitialDirectory = Path.GetDirectoryName(s.FilePath); } catch { }
                 if (fd.ShowDialog(this) == DialogResult.OK)
                 {
-                    soundFile = fd.FileName;
-                    if (sSound.Index != Sounds.CustomIndex) sSound.Index = Sounds.CustomIndex;
+                    s.FilePath = fd.FileName;
+                    if (s.Seg.Index != s.Custom) s.Seg.Index = s.Custom;
                 }
-                else if (!File.Exists(soundFile ?? "") && sSound.Index == Sounds.CustomIndex) sSound.Index = 0;
+                else if (!File.Exists(s.FilePath) && s.Seg.Index == s.Custom) s.Seg.Index = 0;
             }
-            UpdateSoundFile();
+            UpdateSoundFile(s);
             Changed();
         }
 
-        void UpdateSoundFile()
+        static void UpdateSoundFile(SoundSlot s)
         {
-            if (soundFileLbl == null) return;
-            soundFileLbl.Text = sSound.Index == Sounds.CustomIndex && !string.IsNullOrEmpty(soundFile)
-                ? Path.GetFileName(soundFile) : "Built-in Windows sound";
+            if (s.FileLbl == null) return;
+            s.FileLbl.Text = s.Seg.Index == s.Custom && !string.IsNullOrEmpty(s.FilePath)
+                ? Path.GetFileName(s.FilePath) : "Built-in Windows sound";
         }
 
         void PickCustom()
@@ -499,8 +518,12 @@ namespace FocusTimer
             Draft.AlwaysOnTop = tTop.Checked;
 
             Draft.PlaySound = tSound.Checked;
-            Draft.SoundChoice = sSound.Index;
-            Draft.SoundFile = soundFile ?? "";
+            Draft.SoundChoice = focusSound.Seg.Index;
+            Draft.SoundFile = focusSound.FilePath ?? "";
+            Draft.BreakSoundChoice = breakSound.Seg.Index;
+            Draft.BreakSoundFile = breakSound.FilePath ?? "";
+            Draft.HeadsUpChoice = headsUpSound.Seg.Index;
+            Draft.HeadsUpFile = headsUpSound.FilePath ?? "";
             Draft.HeadsUp = tHeadsUp.Checked;
             Draft.Celebrate = tCelebrate.Checked;
             Draft.NudgeMinutes = NudgeValues[sNudge.Index];
