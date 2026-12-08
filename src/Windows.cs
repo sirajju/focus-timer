@@ -219,19 +219,35 @@ namespace FocusTimer
             acc = accent;
             SuspendLayout();
             Text = "History & streaks";
-            var c = new Canvas { Location = new Point(0, 0), Size = new Size(W, 544), BackColor = Ui.Bg };
+            var c = new Canvas { Location = new Point(0, 0), Size = new Size(W, 566), BackColor = Ui.Bg };
             c.Paint += (s, e) => PaintAll(e.Graphics);
             Controls.Add(c);
-            Controls.Add(new Panel { Location = new Point(0, 544), Size = new Size(W, 1), BackColor = Ui.Border });
-            var open = Btn("Open data folder", false, acc, 20, 560, 140);
+            Controls.Add(new Panel { Location = new Point(0, 566), Size = new Size(W, 1), BackColor = Ui.Border });
+            var open = Btn("Open data folder", false, acc, 20, 582, 140);
             open.Click += delegate { try { Process.Start("explorer.exe", "\"" + Settings.Dir + "\""); } catch { } };
-            var ok = Btn("Close", true, acc, W - 20 - 90, 560, 90);
+            var export = Btn("Export CSV...", false, acc, 168, 582, 120);
+            export.Click += delegate { ExportCsv(); };
+            var ok = Btn("Close", true, acc, W - 20 - 90, 582, 90);
             ok.DialogResult = DialogResult.OK;
             AcceptButton = ok;
             CancelButton = ok;
-            ClientSize = new Size(W, 560 + 32 + 18);
+            ClientSize = new Size(W, 582 + 32 + 18);
             ResumeLayout(false);
             PerformLayout();
+        }
+
+        void ExportCsv()
+        {
+            using (var sd = new SaveFileDialog
+            {
+                Filter = "CSV spreadsheet (*.csv)|*.csv", Title = "Export history",
+                FileName = "focus-history-" + DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv",
+            })
+            {
+                if (sd.ShowDialog(this) != DialogResult.OK) return;
+                try { h.ExportCsv(sd.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, "Couldn't export: " + ex.Message, "Focus Timer", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            }
         }
 
         // Compact label for the bars: "50m", "1h55", "2h".
@@ -309,14 +325,15 @@ namespace FocusTimer
             y = Math.Max(y + 10, 446);
             Text2(g, "RECENTLY DONE", fSec, Ui.Dim, 18, y);
             y += 22;
-            var done = h.RecentDone(3);
-            if (done.Count == 0) Text2(g, "Tasks you mark done with ✓ are listed here.", fRow, Ui.Dim, 20, y);
+            var done = h.RecentActivity(4);
+            if (done.Count == 0) Text2(g, "Tasks you mark done with ✓ and your session notes show up here.", fRow, Ui.Dim, 20, y);
             foreach (var d in done)
             {
-                Text2(g, "✓", fRow, acc, 20, y);
-                using (var b = new SolidBrush(Ui.Text))
+                bool note = d.Kind == "focus";
+                Text2(g, note ? "✎" : "✓", fRow, note ? Ui.Muted : acc, 20, y);
+                using (var b = new SolidBrush(note ? Ui.Muted : Ui.Text))
                 using (var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(d.Task, fRow, b, new RectangleF(40, y, W - 160, 18), sf);
+                    g.DrawString(note ? d.Note : d.Task, fRow, b, new RectangleF(40, y, W - 160, 18), sf);
                 Text2(g, d.When.ToString("d MMM, HH:mm", CultureInfo.CurrentCulture), fCap, Ui.Dim, W - 110, y + 1);
                 y += 22;
             }

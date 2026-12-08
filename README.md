@@ -25,10 +25,15 @@ Each release also lists SHA-256 checksums.
 - **Change the length:** click the big time, scroll over it (Shift+scroll = ±5), or right-click → *Focus length*.
 - **Move it:** drag from anywhere. It stays on top of every window and remembers where you left it.
 - **Dock to the edge:** the dock button in the header, `D`, or right-click → *Dock to … edge*. The timer slides into a slim tab on the right (or left) edge of the screen showing the time, progress and play/pause. Drag the tab up or down to move it. Click the chevron (or double-click, or `D`) to slide it back out to where it was. It stays docked across restarts. Pick the **Slim strip** style to shrink it to a thin progress line that slides out when you hover it.
+- **Island at the top:** set *Settings > Collapsed > Screen edge* to **Top** and docking turns the timer into a pill hanging from the top of the screen: time, progress and play/pause. Hover it and it opens to show the status, your task, reset and expand. Drag it left or right along the top (or onto another monitor). It opens for a few seconds by itself when a session ends or you use the global hotkey.
 - **Mini mode:** the ⤡ button, `M`, or double-click an empty area. Double-click again to expand it.
 - **Presets:** right-click and pick one, or press `1`-`9`. Each preset is a focus/break pair, `15/5, 25/5, 50/10` by default; edit the list in *Settings > Timer*. Every 4th focus session earns a **long break** (15 minutes); both numbers are adjustable, and 0 turns long breaks off.
 - **Task queue:** press `Q` (or right-click → *Task queue*) to line up what comes next. When a task is finished, click the **✓** on the task line (or press `C`): it's logged as done and the next task moves up. The `+2` next to it shows how many are waiting.
-- **History & streaks:** press `H` for today's and this week's focus time, your current and best streak, a 14-day chart, your top tasks and recently finished ones. The header shows today's count and your streak (e.g. *3 today · 5-day streak*).
+- **Global hotkey:** `Alt+Shift+Space` starts or pauses and `Alt+Shift+N` skips, from any app (change the modifier to `Ctrl+Alt` or `Ctrl+Shift`, or turn it off, in *Settings > Focus*). If another app already uses the keys, the timer tells you.
+- **Ambient sound:** brown, pink or white noise, or your own `.wav`/`.mp3`, loops softly while a focus session is counting and stops on pause or break (*Settings > Focus*, with volume). The noise files are generated on your PC the first time you pick one.
+- **Session notes:** when a focus session ends, a small "What did you get done?" box appears (without stealing focus from what you're typing). Enter saves it to History, Esc skips it, and it disappears by itself after 3 minutes. Turn it off in *Settings > Focus*.
+- **History & streaks:** press `H` for today's and this week's focus time, your current and best streak, a 14-day chart, your top tasks, and recently finished tasks and session notes. **Export CSV...** saves everything (date, time, type, minutes, task, note) as a spreadsheet.
+- **Weekly summary:** on Monday (the first time the timer runs that week) a notification sums up last week: total focus, sessions, your best day and tasks done. Click it to open History. The header shows today's count and your streak (e.g. *3 today · 5-day streak*).
 - **×** hides it to the tray (the tray icon is a live progress ring). Right-click the tray icon → *Exit* to quit.
 
 When time is up you get:
@@ -39,7 +44,7 @@ When time is up you get:
 
 Then it moves to a break (and back to focus afterwards). The sound and the celebration can each be turned off in Settings, which also has a **Test** button for sounds and a **Preview** link for the celebration.
 
-**Gentle nudges** (off by default, *Settings > Alerts*): if the timer has sat idle for 5, 10 or 20 minutes while you're at the PC, the play button pulses softly for a few seconds. Nothing pops up, and it stays quiet while you're away.
+**Gentle nudges** (off by default, *Settings > Focus*): if the timer has sat idle for 5, 10 or 20 minutes while you're at the PC, the play button pulses softly for a few seconds. Nothing pops up, and it stays quiet while you're away.
 
 | Key | Action |
 |---|---|
@@ -55,12 +60,15 @@ Then it moves to a break (and back to focus afterwards). The sound and the celeb
 | 1-9 | Presets |
 | ↑ / ↓ | ±1 minute (when not running) |
 | Esc | Hide to tray |
+| Alt+Shift+Space | Start / pause, from any app |
+| Alt+Shift+N | Skip, from any app |
 
 ## Settings (gear icon)
 Every change previews live on the timer. **Cancel** undoes it.
 
 - **Timer:** focus, break and long-break length, how often long breaks come, your presets, start counting when the app opens, auto-start the next session, launch with Windows, always on top.
-- **Alerts:** separate sounds for *focus done*, *break over* and the heads-up (built-in or your own `.wav`, each with **Test**), the celebration (with **Preview**), gentle nudges.
+- **Focus:** ambient sound and its volume, ask what you got done after each session, the weekly summary, the global hotkey, gentle nudges.
+- **Alerts:** separate sounds for *focus done*, *break over* and the heads-up (built-in or your own `.wav`, each with **Test**), the celebration (with **Preview**).
 - **Appearance:**
   - **Theme:** Dark, Midnight (OLED black), Slate or Light.
   - **Accent:** 8 accent colours, or pick any colour with **+**.
@@ -73,7 +81,7 @@ Every change previews live on the timer. **Cancel** undoes it.
   - **Fade when the mouse is away.**
 - **Collapsed:**
   - Show your task next to the time in the mini pill.
-  - Dock to the right or left edge.
+  - Dock to the right or left edge, or to the top as an island.
   - Tab or Slim strip dock style.
   - Show or hide play/pause on the tab.
 

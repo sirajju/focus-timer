@@ -106,13 +106,13 @@ namespace FocusTimer
     // the caller keeps a backup and restores it if the dialog is cancelled.
     class SettingsForm : DarkDialog
     {
-        const int W = 440, SegW = 250;
+        const int W = 470, SegW = 250;
         public readonly Settings Draft;
         readonly Action<Settings> preview;
         readonly Action<Color> celebratePreview;
         readonly Action checkNow, install;
         readonly Segmented tabs;
-        readonly Panel[] pages = new Panel[5];
+        readonly Panel[] pages = new Panel[6];
         readonly List<Toggle> toggles = new List<Toggle>();
         readonly List<Segmented> segs = new List<Segmented>();
         readonly List<Swatch> swatches = new List<Swatch>();
@@ -131,6 +131,13 @@ namespace FocusTimer
         Toggle tSound, tHeadsUp, tCelebrate;
         Segmented sNudge;
         SoundSlot focusSound, breakSound, headsUpSound;
+        // Focus tab
+        SoundSlot ambientSound;
+        TrackBar ambVol;
+        Label ambVolLbl;
+        Toggle tNotes, tWeekly;
+        Segmented sHotkey;
+        readonly Timer ambTest = new Timer { Interval = 6000 };
 
         // One sound picker: built-in choices plus a custom .wav.
         sealed class SoundSlot
@@ -140,6 +147,8 @@ namespace FocusTimer
             public string FilePath;
             public int Custom;
             public Func<int, string, string> Resolve;
+            public string Filter = "Sounds (*.wav)|*.wav", BuiltIn = "Built-in Windows sound";
+            public Action<string> Test;
         }
         static readonly int[] NudgeValues = { 0, 5, 10, 20 };
         // Appearance tab
@@ -165,10 +174,11 @@ namespace FocusTimer
             this.install = install;
             accent = draft.Accent;
             breakColor = draft.BreakColor;
+            ambTest.Tick += delegate { ambTest.Stop(); Ambient.Set(null, 0); if (preview != null) preview(Draft); };
             SuspendLayout();
             Text = "Focus Timer Settings";
 
-            tabs = new Segmented(new[] { "Timer", "Alerts", "Appearance", "Collapsed", "About" }, 0) { Location = new Point(20, 16), Size = new Size(W - 40, 34) };
+            tabs = new Segmented(new[] { "Timer", "Focus", "Alerts", "Appearance", "Collapsed", "About" }, 0) { Location = new Point(20, 16), Size = new Size(W - 40, 34) };
             tabs.Changed += delegate { for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == tabs.Index; };
             Controls.Add(tabs);
             segs.Add(tabs);
@@ -180,7 +190,7 @@ namespace FocusTimer
                 pages[i] = new Panel { Location = new Point(0, top), BackColor = Ui.Bg, Visible = i == 0 };
                 Controls.Add(pages[i]);
                 Host = pages[i];
-                int h = i == 0 ? BuildTimerPage() : i == 1 ? BuildAlertsPage() : i == 2 ? BuildLookPage() : i == 3 ? BuildCollapsedPage() : BuildAboutPage();
+                int h = i == 0 ? BuildTimerPage() : i == 1 ? BuildFocusPage() : i == 2 ? BuildAlertsPage() : i == 3 ? BuildLookPage() : i == 4 ? BuildCollapsedPage() : BuildAboutPage();
                 pageH = Math.Max(pageH, h);
             }
             foreach (var p in pages) p.Size = new Size(W, pageH);
@@ -242,12 +252,54 @@ namespace FocusTimer
             tCelebrate = ToggleRow("Celebration animation", Draft.Celebrate, ref y);
             Link("Preview", W - 20 - 38 - 64, y - 32, () => { if (celebratePreview != null) celebratePreview(Pal.Accent(accent)); });
             y += 6;
+            return y + 4;
+        }
+
+        int BuildFocusPage()
+        {
+            int y = 4;
+            Section("AMBIENT SOUND WHILE YOU FOCUS", ref y);
+            ambientSound = SoundRow("Sound", Ambient.Names, Ambient.CustomIndex, Draft.Ambient, Draft.AmbientFile, Ambient.PathFor, ref y,
+                "Audio (*.wav;*.mp3)|*.wav;*.mp3", "Brown, pink and white noise loop softly", TestAmbient);
+            Lbl("Volume", 20, y + 6, Ui.Text, 9f, false);
+            ambVol = new TrackBar
+            {
+                Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false,
+                Location = new Point(W - 20 - SegW, y), Size = new Size(SegW - 46, 30), Value = Draft.AmbientVolume,
+                BackColor = Ui.Bg, SmallChange = 5, LargeChange = 10,
+            };
+            ambVolLbl = Lbl(Draft.AmbientVolume + "%", W - 20 - 40, y + 6, Ui.Muted, 9f, false);
+            ambVol.ValueChanged += delegate { ambVolLbl.Text = ambVol.Value + "%"; Changed(); };
+            Host.Controls.Add(ambVol);
+            y += 40;
+            Lbl("Plays only while a focus session is counting.", 20, y - 6, Ui.Dim, 8f, false);
+            y += 20;
+
+            Section("AFTER EACH SESSION", ref y);
+            tNotes = ToggleRow("Ask what I got done (saved in History)", Draft.AskNotes, ref y);
+            tWeekly = ToggleRow("Weekly summary on Mondays", Draft.WeeklySummary, ref y);
+            y += 4;
+
+            Section("GLOBAL HOTKEY", ref y);
+            sHotkey = SegRow("Works in any app", Hotkeys.Names, Draft.Hotkey, ref y);
+            Lbl("+ Space  start / pause      + N  skip to the next session", 20, y - 4, Ui.Dim, 8f, false);
+            y += 22;
+
             Section("GENTLE NUDGES", ref y);
             int ni = Array.IndexOf(NudgeValues, Draft.NudgeMinutes);
             sNudge = SegRow("When idle for", new[] { "Off", "5 min", "10 min", "20 min" }, ni < 0 ? 0 : ni, ref y);
             Lbl("If the timer sits idle that long while you're at the PC, the play", 20, y - 2, Ui.Dim, 8f, false);
             Lbl("button pulses softly for a few seconds. Nothing pops up.", 20, y + 16, Ui.Dim, 8f, false);
             return y + 44;
+        }
+
+        // Plays the ambient sound for a few seconds, then hands control back to the timer.
+        void TestAmbient(string path)
+        {
+            if (path == null) return;
+            Ambient.Set(path, ambVol != null ? ambVol.Value : Draft.AmbientVolume);
+            ambTest.Stop();
+            ambTest.Start();
         }
 
         int BuildLookPage()
@@ -330,7 +382,7 @@ namespace FocusTimer
             tMiniTask = ToggleRow("Show your task next to the time", Draft.MiniShowTask, ref y);
             y += 6;
             Section("EDGE DOCK", ref y);
-            sDockSide = SegRow("Screen edge", new[] { "Right", "Left" }, Draft.DockSide, ref y);
+            sDockSide = SegRow("Screen edge", new[] { "Right", "Left", "Top" }, Draft.DockSide, ref y);
             sDockStyle = SegRow("Style", new[] { "Tab", "Slim strip" }, Draft.DockStyle, ref y);
             tDockPlay = ToggleRow("Play / pause button on the tab", Draft.DockShowPlay, ref y);
             y += 4;
@@ -340,9 +392,13 @@ namespace FocusTimer
             y += 18;
             Lbl("and it slides out into the full tab.", 20, y, Ui.Dim, 8f, false);
             y += 26;
+            Lbl("Top: a pill at the top of the screen, like an island. Hover it", 20, y, Ui.Dim, 8f, false);
+            y += 18;
+            Lbl("and it opens to show your task. (Style applies to the side edges.)", 20, y, Ui.Dim, 8f, false);
+            y += 26;
             Lbl("Dock with the dock button in the timer's header, D, or the", 20, y, Ui.Dim, 8f, false);
             y += 18;
-            Lbl("right-click menu. Drag the tab to move it along the edge.", 20, y, Ui.Dim, 8f, false);
+            Lbl("right-click menu. Drag it to move it along the edge.", 20, y, Ui.Dim, 8f, false);
             return y + 24;
         }
 
@@ -454,9 +510,12 @@ namespace FocusTimer
         }
 
         // ---------------------------------------------------------- behaviour
-        SoundSlot SoundRow(string title, string[] names, int custom, int choice, string file, Func<int, string, string> resolve, ref int y)
+        SoundSlot SoundRow(string title, string[] names, int custom, int choice, string file, Func<int, string, string> resolve, ref int y,
+                           string filter = null, string builtIn = null, Action<string> testAction = null)
         {
-            var s = new SoundSlot { FilePath = file ?? "", Custom = custom, Resolve = resolve };
+            var s = new SoundSlot { FilePath = file ?? "", Custom = custom, Resolve = resolve, Test = testAction };
+            if (filter != null) s.Filter = filter;
+            if (builtIn != null) s.BuiltIn = builtIn;
             s.Seg = SegRow(title, names, choice, ref y);
             y -= 4;
             s.Seg.Changed += delegate { if (!loading && s.Seg.Index == s.Custom && !File.Exists(s.FilePath)) PickSound(s); UpdateSoundFile(s); };
@@ -465,10 +524,10 @@ namespace FocusTimer
             s.FileLbl.Size = new Size(W - 40 - 200, 18);
             s.FileLbl.AutoEllipsis = true;
             s.FileLbl.UseMnemonic = false;
-            var choose = Btn("Choose .wav...", false, Pal.Accent(accent), W - 20 - 76 - 8 - 112, y, 112);
+            var choose = Btn(s.Filter.Contains("mp3") ? "Choose file..." : "Choose .wav...", false, Pal.Accent(accent), W - 20 - 76 - 8 - 112, y, 112);
             choose.Click += delegate { PickSound(s); };
             var test = Btn("Test", false, Pal.Accent(accent), W - 20 - 76, y, 76);
-            test.Click += delegate { Sounds.Play(s.Resolve(s.Seg.Index, s.FilePath)); };
+            test.Click += delegate { if (s.Test != null) s.Test(s.Resolve(s.Seg.Index, s.FilePath)); else Sounds.Play(s.Resolve(s.Seg.Index, s.FilePath)); };
             UpdateSoundFile(s);
             y += 44;
             return s;
@@ -476,7 +535,7 @@ namespace FocusTimer
 
         void PickSound(SoundSlot s)
         {
-            using (var fd = new OpenFileDialog { Filter = "Sounds (*.wav)|*.wav", Title = "Choose a sound" })
+            using (var fd = new OpenFileDialog { Filter = s.Filter, Title = "Choose a sound" })
             {
                 try { if (!string.IsNullOrEmpty(s.FilePath)) fd.InitialDirectory = Path.GetDirectoryName(s.FilePath); } catch { }
                 if (fd.ShowDialog(this) == DialogResult.OK)
@@ -494,7 +553,7 @@ namespace FocusTimer
         {
             if (s.FileLbl == null) return;
             s.FileLbl.Text = s.Seg.Index == s.Custom && !string.IsNullOrEmpty(s.FilePath)
-                ? Path.GetFileName(s.FilePath) : "Built-in Windows sound";
+                ? Path.GetFileName(s.FilePath) : s.BuiltIn;
         }
 
         void PickCustom()
@@ -553,6 +612,12 @@ namespace FocusTimer
             Draft.BreakSoundFile = breakSound.FilePath ?? "";
             Draft.HeadsUpChoice = headsUpSound.Seg.Index;
             Draft.HeadsUpFile = headsUpSound.FilePath ?? "";
+            Draft.Ambient = ambientSound.Seg.Index;
+            Draft.AmbientFile = ambientSound.FilePath ?? "";
+            Draft.AmbientVolume = ambVol.Value;
+            Draft.AskNotes = tNotes.Checked;
+            Draft.WeeklySummary = tWeekly.Checked;
+            Draft.Hotkey = sHotkey.Index;
             Draft.HeadsUp = tHeadsUp.Checked;
             Draft.Celebrate = tCelebrate.Checked;
             Draft.NudgeMinutes = NudgeValues[sNudge.Index];

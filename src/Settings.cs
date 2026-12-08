@@ -24,6 +24,13 @@ namespace FocusTimer
         public bool HeadsUp = false;   // quiet cue a minute before the end
         public int HeadsUpChoice = 0;      // Sounds.HeadsUpNames
         public string HeadsUpFile = "";
+        public int Ambient = 0;            // Ambient.Names: sound while focusing
+        public string AmbientFile = "";
+        public int AmbientVolume = 35;     // 0-100
+        public bool AskNotes = true;       // "what did you get done?" after a focus session
+        public bool WeeklySummary = true;  // Monday notification about last week
+        public string LastWeekly = "";     // Monday (yyyy-MM-dd) of the week last summarised
+        public int Hotkey = 1;             // Hotkeys.Names: modifier for the global hotkeys
         public int NudgeMinutes = 0;   // pulse the play button after this long idle; 0 = off
 
         // ---- app
@@ -44,13 +51,13 @@ namespace FocusTimer
 
         // ---- collapsed views
         public bool MiniShowTask = false;
-        public int DockSide = 0;       // 0 right, 1 left
+        public int DockSide = 0;       // 0 right, 1 left, 2 top (island)
         public int DockStyle = 0;      // 0 tab, 1 slim strip (peeks on hover)
         public bool DockShowPlay = true;
 
         // ---- state
         public bool Compact = false, Docked = false, TrayHinted = false;
-        public int X = int.MinValue, Y = int.MinValue, DockY = int.MinValue, DoneToday = 0, CycleCount = 0;
+        public int X = int.MinValue, Y = int.MinValue, DockY = int.MinValue, IslandX = int.MinValue, DoneToday = 0, CycleCount = 0;
         public string Task = "", DoneDate = "";
 
         // ---- session in progress, saved on exit so a restart picks up where it left off
@@ -75,6 +82,8 @@ namespace FocusTimer
             Presets = o.Presets; LongBreakMinutes = o.LongBreakMinutes; LongBreakEvery = o.LongBreakEvery;
             SoundChoice = o.SoundChoice; SoundFile = o.SoundFile; HeadsUp = o.HeadsUp;
             BreakSoundChoice = o.BreakSoundChoice; BreakSoundFile = o.BreakSoundFile; HeadsUpChoice = o.HeadsUpChoice; HeadsUpFile = o.HeadsUpFile; NudgeMinutes = o.NudgeMinutes;
+            Ambient = o.Ambient; AmbientFile = o.AmbientFile; AmbientVolume = o.AmbientVolume;
+            AskNotes = o.AskNotes; WeeklySummary = o.WeeklySummary; Hotkey = o.Hotkey;
             CheckUpdates = o.CheckUpdates;
             Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; BreakColor = o.BreakColor; UiScale = o.UiScale;
             TimeFont = o.TimeFont; Progress = o.Progress; Corners = o.Corners; Opacity = o.Opacity;
@@ -115,6 +124,13 @@ namespace FocusTimer
             s.BreakSoundFile = Str(d, "BreakSoundFile", s.SoundFile);
             s.HeadsUpChoice = Int(d, "HeadsUpChoice", s.HeadsUpChoice, 0, Sounds.HeadsUpNames.Length - 1);
             s.HeadsUpFile = Str(d, "HeadsUpFile", s.HeadsUpFile);
+            s.Ambient = Int(d, "Ambient", s.Ambient, 0, FocusTimer.Ambient.Names.Length - 1);
+            s.AmbientFile = Str(d, "AmbientFile", s.AmbientFile);
+            s.AmbientVolume = Int(d, "AmbientVolume", s.AmbientVolume, 0, 100);
+            s.AskNotes = Bool(d, "AskNotes", s.AskNotes);
+            s.WeeklySummary = Bool(d, "WeeklySummary", s.WeeklySummary);
+            s.LastWeekly = Str(d, "LastWeekly", s.LastWeekly);
+            s.Hotkey = Int(d, "Hotkey", s.Hotkey, 0, Hotkeys.Names.Length - 1);
             s.NudgeMinutes = Int(d, "NudgeMinutes", s.NudgeMinutes, 0, 120);
             s.CheckUpdates = Bool(d, "CheckUpdates", s.CheckUpdates);
             s.InstallPrompted = Bool(d, "InstallPrompted", s.InstallPrompted);
@@ -138,7 +154,7 @@ namespace FocusTimer
             s.DimIdle = Bool(d, "DimIdle", s.DimIdle);
 
             s.MiniShowTask = Bool(d, "MiniShowTask", s.MiniShowTask);
-            s.DockSide = Int(d, "DockSide", s.DockSide, 0, 1);
+            s.DockSide = Int(d, "DockSide", s.DockSide, 0, 2);
             s.DockStyle = Int(d, "DockStyle", s.DockStyle, 0, 1);
             s.DockShowPlay = Bool(d, "DockShowPlay", s.DockShowPlay);
 
@@ -148,6 +164,7 @@ namespace FocusTimer
             s.X = Int(d, "X", s.X, int.MinValue, int.MaxValue);
             s.Y = Int(d, "Y", s.Y, int.MinValue, int.MaxValue);
             s.DockY = Int(d, "DockY", s.DockY, int.MinValue, int.MaxValue);
+            s.IslandX = Int(d, "IslandX", s.IslandX, int.MinValue, int.MaxValue);
             s.DoneToday = Int(d, "DoneToday", s.DoneToday, 0, int.MaxValue);
             s.DoneDate = Str(d, "DoneDate", s.DoneDate);
             s.Task = Str(d, "Task", s.Task);
@@ -176,6 +193,12 @@ namespace FocusTimer
                 sb.AppendLine("BreakSoundFile=" + (BreakSoundFile ?? ""));
                 Put(sb, "HeadsUpChoice", HeadsUpChoice);
                 sb.AppendLine("HeadsUpFile=" + (HeadsUpFile ?? ""));
+                Put(sb, "Ambient", Ambient);
+                sb.AppendLine("AmbientFile=" + (AmbientFile ?? ""));
+                Put(sb, "AmbientVolume", AmbientVolume);
+                Put(sb, "AskNotes", AskNotes); Put(sb, "WeeklySummary", WeeklySummary);
+                sb.AppendLine("LastWeekly=" + (LastWeekly ?? ""));
+                Put(sb, "Hotkey", Hotkey);
                 Put(sb, "HeadsUp", HeadsUp); Put(sb, "NudgeMinutes", NudgeMinutes);
                 Put(sb, "CheckUpdates", CheckUpdates); Put(sb, "InstallPrompted", InstallPrompted);
                 sb.AppendLine("LastUpdateCheck=" + LastUpdateCheck.ToString(CultureInfo.InvariantCulture));
@@ -190,7 +213,7 @@ namespace FocusTimer
                 Put(sb, "MiniShowTask", MiniShowTask); Put(sb, "DockSide", DockSide);
                 Put(sb, "DockStyle", DockStyle); Put(sb, "DockShowPlay", DockShowPlay);
                 Put(sb, "Compact", Compact); Put(sb, "Docked", Docked); Put(sb, "TrayHinted", TrayHinted);
-                Put(sb, "X", X); Put(sb, "Y", Y); Put(sb, "DockY", DockY);
+                Put(sb, "X", X); Put(sb, "Y", Y); Put(sb, "DockY", DockY); Put(sb, "IslandX", IslandX);
                 Put(sb, "DoneToday", DoneToday);
                 sb.AppendLine("DoneDate=" + DoneDate);
                 if (SessTotal > 0)

@@ -52,6 +52,16 @@ namespace FocusTimer
         bool pointerOver, peek, collapsing;
         int leaveTicks;
         DateTime peekUntil = DateTime.MinValue;
+        // top island, hotkeys, session notes, weekly summary
+        bool islandOpen, weeklyBalloon;
+        int dragGrabX;
+        string hotkeyError;
+        DateTime noteWhen, noteDue;
+        int noteMinutes;
+        string noteTask;
+        NoteForm noteForm;
+        readonly Timer noteTimer = new Timer { Interval = 500 };
+        Size slideFromSize, slideToSize;
 
         // history, task queue, long breaks, nudges, updates
         readonly History history = History.Load();
@@ -118,7 +128,8 @@ namespace FocusTimer
             pulseTimer.Interval = 40;
             pulseTimer.Tick += delegate { PulseStep(); };
             updateTimer.Interval = 60 * 1000;
-            updateTimer.Tick += delegate { if (staged != null) TryApplyStaged(); else MaybeCheckUpdates(); };
+            updateTimer.Tick += delegate { if (staged != null) TryApplyStaged(); else MaybeCheckUpdates(); MaybeWeekly(); };
+            noteTimer.Tick += delegate { NoteTick(); };
             flashTimer.Interval = 280;
             flashTimer.Tick += delegate
             {
@@ -134,14 +145,15 @@ namespace FocusTimer
 
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleVisible(); };
-            tray.BalloonTipClicked += delegate { ShowFront(); };
+            tray.BalloonTipClicked += delegate { if (weeklyBalloon) { weeklyBalloon = false; OpenHistory(); } else ShowFront(); };
+            tray.BalloonTipClosed += delegate { weeklyBalloon = false; };
 
             tip.InitialDelay = 700;
             tip.ShowAlways = true;
 
             ApplySize(false);
             PlaceInitial();
-            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), S.DockY);
+            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), DockPos);
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             UpdateTray(true);
             UpdatePoll();
@@ -167,11 +179,14 @@ namespace FocusTimer
             base.OnHandleCreated(e);
             ApplyCorners();
             Native.SetProp(Handle, Program.WindowTag, new IntPtr(1));   // lets --quit and a second launch find us
+            ApplyHotkeys();
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
             Native.RemoveProp(Handle, Program.WindowTag);
+            Native.UnregisterHotKey(Handle, 1);
+            Native.UnregisterHotKey(Handle, 2);
             base.OnHandleDestroyed(e);
         }
 
@@ -193,6 +208,14 @@ namespace FocusTimer
             var first = new Timer { Interval = 30000 };
             first.Tick += delegate { first.Stop(); first.Dispose(); MaybeCheckUpdates(); };
             first.Start();
+            var wk = new Timer { Interval = 15000 };
+            wk.Tick += delegate
+            {
+                wk.Stop(); wk.Dispose();
+                if (hotkeyError != null) Balloon("Global hotkey not available", hotkeyError);
+                else MaybeWeekly();
+            };
+            wk.Start();
             var t = new Timer { Interval = 1500 };
             t.Tick += delegate { t.Stop(); t.Dispose(); Native.TrimMemory(); };
             t.Start();
@@ -202,6 +225,12 @@ namespace FocusTimer
         {
             if (Program.WM_SHOWME != 0 && m.Msg == Program.WM_SHOWME) { ShowFront(); return; }
             if (Program.WM_QUITAPP != 0 && m.Msg == Program.WM_QUITAPP) { ExitApp(); return; }
+            if (m.Msg == 0x0312) // WM_HOTKEY
+            {
+                if (m.WParam.ToInt32() == 1) Toggle(); else if (m.WParam.ToInt32() == 2) Skip();
+                if (IsStrip || Island) peekUntil = DateTime.UtcNow.AddSeconds(3); // show what happened
+                return;
+            }
             base.WndProc(ref m);
         }
 
@@ -255,8 +284,10 @@ namespace FocusTimer
             TopMost = S.AlwaysOnTop;
             if (!IsStrip) peek = false;
             ApplyCorners();
-            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), Top);
+            if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), DockPos);
             else ApplySize(true);
+            UpdatePoll();
+            UpdateAmbient();
             UpdatePoll();
             UpdateWave();
             UpdateOpacity(true);
@@ -333,7 +364,7 @@ namespace FocusTimer
 
         void SavePos()
         {
-            if (docked) S.DockY = Top;
+            if (docked) { if (Island) S.IslandX = Left; else S.DockY = Top; }
             else { S.X = Left; S.Y = Top; }
             S.Save();
         }
@@ -493,7 +524,10 @@ namespace FocusTimer
             {
                 S.RollDate();
                 S.DoneToday++;
-                history.Add("focus", Math.Max(1, (int)Math.Round(total.TotalMinutes)), S.Task, DateTime.Now);
+                var doneAt = DateTime.Now;
+                int doneMin = Math.Max(1, (int)Math.Round(total.TotalMinutes));
+                history.Add("focus", doneMin, S.Task, doneAt);
+                if (S.AskNotes) { noteWhen = doneAt; noteMinutes = doneMin; noteTask = S.Task; noteDue = DateTime.UtcNow.AddSeconds(1.5); noteTimer.Start(); }
                 S.CycleCount++;
                 longBreak = S.LongBreakEvery > 0 && S.CycleCount >= S.LongBreakEvery;
                 if (longBreak) S.CycleCount = 0;
@@ -534,7 +568,7 @@ namespace FocusTimer
             }
 
             ShowFront();
-            if (IsStrip) peekUntil = DateTime.UtcNow.AddSeconds(6); // slide the strip out so you see it
+            if (IsStrip || Island) peekUntil = DateTime.UtcNow.AddSeconds(6); // slide out / open so you see it
             flashLeft = 10;
             flashOn = true;
             flashTimer.Start();
@@ -546,6 +580,7 @@ namespace FocusTimer
 
         void Refresh2()
         {
+            UpdateAmbient();
             lastSec = -1;
             Invalidate();
             UpdateTray(true);
@@ -613,6 +648,7 @@ namespace FocusTimer
         void ExitApp()
         {
             exiting = true;
+            Ambient.Close();
             SavePos();
             tray.Visible = false;
             Application.Exit();
@@ -681,6 +717,9 @@ namespace FocusTimer
                 ApplyStyle();
                 UpdateNudge();
                 Refresh2();
+                int oldHotkey = backup.Hotkey;
+                ApplyHotkeys();
+                if (hotkeyError != null && S.Hotkey != oldHotkey) Balloon("Global hotkey not available", hotkeyError);
             }
             finally { dialogOpen = false; }
             Native.TrimMemory();
@@ -818,6 +857,7 @@ namespace FocusTimer
         // ---------------------------------------------------------- updates + install
         void Balloon(string title, string body)
         {
+            weeklyBalloon = false;
             try { tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info); } catch { }
         }
 
@@ -942,7 +982,10 @@ namespace FocusTimer
         // ---------------------------------------------------------- edge dock
         const float DockW = 46, StripW = 10, DockOverlap = 10;
 
-        bool IsStrip { get { return docked && S.DockStyle == 1; } }
+        bool IsStrip { get { return docked && S.DockStyle == 1 && S.DockSide != 2; } }
+        bool Island { get { return docked && S.DockSide == 2; } }
+        int DockPos { get { return S.DockSide == 2 ? S.IslandX : S.DockY; } }
+        const float IslandW = 240, IslandH = 40, IslandOpenH = 78, IslandOverlap = 12;
         bool DockBar { get { return BarLike || (S.Progress == 1 && !S.DockShowPlay); } }
         float DockHeight { get { return 108 + (DockBar ? 40 : 0) + (S.DockShowPlay ? 40 : 0) + 4; } }
         float VisibleDockW { get { return IsStrip && !peek ? StripW : DockW; } }
@@ -952,6 +995,15 @@ namespace FocusTimer
         Rectangle DockedBounds(Screen sc, int y)
         {
             var wa = sc.WorkingArea;
+            if (S.DockSide == 2)
+            {
+                // Island: hangs from the top edge (its top sits just above the screen, so only the
+                // lower corners show rounded). `y` is its left edge here; MinValue centres it.
+                int iw = Px(IslandW), ih = Px((islandOpen ? IslandOpenH : IslandH) + IslandOverlap);
+                int ix = y == int.MinValue ? wa.Left + (wa.Width - iw) / 2 : y;
+                ix = Math.Max(wa.Left, Math.Min(wa.Right - iw, ix));
+                return new Rectangle(ix, wa.Top - Px(IslandOverlap), iw, ih);
+            }
             float vis = VisibleDockW;
             int w = Px(vis + DockOverlap), h = Px(DockHeight);
             if (y == int.MinValue) y = wa.Top + (wa.Height - h) / 2;
@@ -972,13 +1024,23 @@ namespace FocusTimer
             S.Docked = true;
             peek = IsStrip;                                     // arrive as a tab first...
             if (IsStrip) peekUntil = DateTime.UtcNow.AddSeconds(1.5); // ...then tuck into the strip
-            var target = DockedBounds(sc, Top + Height / 2 - Px(DockHeight) / 2);
-            S.DockY = target.Y;
+            islandOpen = false;
+            var wa = sc.WorkingArea;
+            Rectangle target;
+            if (S.DockSide == 2)
+            {
+                target = DockedBounds(sc, Left + Width / 2 - Px(IslandW) / 2); // right above where the timer was
+                S.IslandX = target.X;
+            }
+            else
+            {
+                target = DockedBounds(sc, Top + Height / 2 - Px(DockHeight) / 2);
+                S.DockY = target.Y;
+            }
             S.Save();
             hover = null;
-            var wa = sc.WorkingArea;
-            int startX = S.DockSide == 1 ? wa.Left - target.Width : wa.Right;
-            Bounds = new Rectangle(startX, target.Y, target.Width, target.Height);
+            if (S.DockSide == 2) Bounds = new Rectangle(target.X, wa.Top - target.Height, target.Width, target.Height);
+            else Bounds = new Rectangle(S.DockSide == 1 ? wa.Left - target.Width : wa.Right, target.Y, target.Width, target.Height);
             ApplyRegion();
             Invalidate();
             UpdatePoll();
@@ -990,17 +1052,24 @@ namespace FocusTimer
             if (!docked) return;
             docked = false;
             S.Docked = false;
-            peek = collapsing = false;
+            peek = collapsing = islandOpen = false;
             hover = null;
             var wa = Screen.FromControl(this).WorkingArea;
             var ns = NormalSize();
             var saved = new Rectangle(S.X, S.Y, ns.Width, ns.Height);
             int nearY = Math.Max(wa.Top, Math.Min(wa.Bottom - ns.Height, Top + Height / 2 - ns.Height / 2));
+            bool fromTop = S.DockSide == 2;
+            int nearX = Math.Max(wa.Left, Math.Min(wa.Right - ns.Width, Left + Width / 2 - ns.Width / 2));
             Point target = (S.X != int.MinValue && wa.Contains(saved))
                 ? saved.Location
+                : fromTop ? new Point(nearX, wa.Top + Px(24))
                 : new Point(S.DockSide == 1 ? wa.Left + Px(24) : wa.Right - ns.Width - Px(24), nearY);
-            int startX = S.DockSide == 1 ? wa.Left + Px(DockW) - ns.Width : wa.Right - Px(DockW);
-            Bounds = new Rectangle(startX, target.Y, ns.Width, ns.Height);
+            if (fromTop) Bounds = new Rectangle(nearX, wa.Top - ns.Height + Px(IslandH), ns.Width, ns.Height);
+            else
+            {
+                int startX = S.DockSide == 1 ? wa.Left + Px(DockW) - ns.Width : wa.Right - Px(DockW);
+                Bounds = new Rectangle(startX, target.Y, ns.Width, ns.Height);
+            }
             ApplyRegion();
             Invalidate();
             UpdatePoll();
@@ -1040,10 +1109,23 @@ namespace FocusTimer
             }
         }
 
-        void Slide(Point to, Action done)
+        // Island: open on hover to show the status and your task, close when the pointer leaves.
+        void SetIslandOpen(bool on)
         {
+            if (!Island || islandOpen == on) return;
+            islandOpen = on;
+            hover = null;
+            SlideBounds(DockedBounds(Screen.FromRectangle(Bounds), Left), delegate { ApplyRegion(); Invalidate(); });
+        }
+
+        void Slide(Point to, Action done) { SlideBounds(new Rectangle(to, Size), done); }
+
+        void SlideBounds(Rectangle to, Action done)
+        {
+            slideFromSize = Size;
+            slideToSize = to.Size;
             slideFrom = Location;
-            slideTo = to;
+            slideTo = to.Location;
             slideDone = done;
             slideClock.Restart();
             slideTimer.Start();
@@ -1054,9 +1136,18 @@ namespace FocusTimer
         {
             double e = Math.Min(1.0, slideClock.Elapsed.TotalMilliseconds / 220.0);
             double ease = 1 - Math.Pow(1 - e, 3); // ease-out cubic
-            Location = new Point(
+            var at = new Point(
                 (int)Math.Round(slideFrom.X + (slideTo.X - slideFrom.X) * ease),
                 (int)Math.Round(slideFrom.Y + (slideTo.Y - slideFrom.Y) * ease));
+            if (slideFromSize == slideToSize) Location = at;
+            else
+            {
+                Bounds = new Rectangle(at, new Size(
+                    (int)Math.Round(slideFromSize.Width + (slideToSize.Width - slideFromSize.Width) * ease),
+                    (int)Math.Round(slideFromSize.Height + (slideToSize.Height - slideFromSize.Height) * ease)));
+                ApplyRegion();
+                Invalidate();
+            }
             if (e < 1) return;
             slideTimer.Stop();
             var d = slideDone;
@@ -1070,14 +1161,14 @@ namespace FocusTimer
             if (IsDisposed) return;
             BeginInvoke((Action)delegate
             {
-                if (docked) Bounds = DockedBounds(Screen.FromControl(this), Top);
+                if (docked) Bounds = DockedBounds(Screen.FromControl(this), DockPos);
             });
         }
 
         // ---------------------------------------------------------- pointer poll + fade
         void UpdatePoll()
         {
-            if (S.DimIdle || IsStrip) pollTimer.Start();
+            if (S.DimIdle || IsStrip || Island) pollTimer.Start();
             else { pollTimer.Stop(); pointerOver = false; }
         }
 
@@ -1094,6 +1185,12 @@ namespace FocusTimer
                 bool want = over || DateTime.UtcNow < peekUntil;
                 if (want) { leaveTicks = 0; if (!peek) SetPeek(true); }
                 else if (peek && ++leaveTicks >= 3) { leaveTicks = 0; SetPeek(false); }
+            }
+            if (Island && !slideTimer.Enabled)
+            {
+                bool want = over || DateTime.UtcNow < peekUntil;
+                if (want) { leaveTicks = 0; if (!islandOpen) SetIslandOpen(true); }
+                else if (islandOpen && ++leaveTicks >= 3) { leaveTicks = 0; SetIslandOpen(false); }
             }
         }
 
@@ -1183,7 +1280,7 @@ namespace FocusTimer
             tray.Text = txt;
         }
 
-        string SideName { get { return S.DockSide == 1 ? "left" : "right"; } }
+        string SideName { get { return S.DockSide == 2 ? "top" : S.DockSide == 1 ? "left" : "right"; } }
 
         void BuildMenu()
         {
@@ -1243,7 +1340,7 @@ namespace FocusTimer
             }
             theme.DropDown.Renderer = menu.Renderer;
             menu.Items.Add(theme);
-            MenuItem(docked ? "Expand from edge" : "Dock to " + SideName + " edge", "D", ToggleDock);
+            MenuItem(docked ? "Expand from edge" : S.DockSide == 2 ? "Dock to top of screen" : "Dock to " + SideName + " edge", "D", ToggleDock);
             MenuItem("Mini mode", "M", ToggleCompact).Checked = compact && !docked;
             MenuItem("Always on top", null, ToggleTopMost).Checked = S.AlwaysOnTop;
             MenuItem("Settings...", null, OpenSettings);
@@ -1274,7 +1371,8 @@ namespace FocusTimer
             Color mc = ModeColor;
             g.Clear(flashOn ? Pal.Mix(Pal.Bg, mc, 0.30f) : Pal.Bg);
             zones.Clear();
-            if (docked) PaintDocked(g, mc);
+            if (Island) PaintIsland(g, mc);
+            else if (docked) PaintDocked(g, mc);
             else if (compact) PaintCompact(g, mc);
             else PaintFull(g, mc);
             int rad = CornerRadius[S.Corners];
@@ -1429,7 +1527,7 @@ namespace FocusTimer
             IconButton(g, "close", "", ix, iy, ib, true); ix -= ib;
             IconButton(g, "settings", "", ix, iy, ib, false); ix -= ib;
             IconButton(g, "compact", "", ix, iy, ib, false); ix -= ib;
-            IconButton(g, "dock", S.DockSide == 1 ? "" : "", ix, iy, ib, false);
+            IconButton(g, "dock", S.DockSide == 2 ? "\uE70E" : S.DockSide == 1 ? "" : "", ix, iy, ib, false);
 
             // ---- task row
             if (S.ShowTask)
@@ -1536,6 +1634,122 @@ namespace FocusTimer
             CircleButton(g, "play", running ? "" : "", playX, cy - pd / 2, pd, mc, true);
 
             if (bar) Bar(g, new RectangleF(pad, H - 7 * k, W - 2 * pad, 3 * k), false);
+        }
+
+        // Top island: dot, time, progress and play on one line; hovering opens a second line
+        // with the status, your task, reset and expand.
+        void PaintIsland(Graphics g, Color mc)
+        {
+            int W = ClientSize.Width;
+            float oy = IslandOverlap * k, h0 = IslandH * k, cy = oy + h0 / 2f, pad = 16 * k;
+            string label; Color lc;
+            StatusLabel(out label, out lc);
+
+            float dotD = 7 * k;
+            using (var b = new SolidBrush(lc)) g.FillEllipse(b, pad, cy - dotD / 2, dotD, dotD);
+            string t = FaceText();
+            float tx = pad + dotD + 9 * k, tw;
+            using (var sf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
+            {
+                using (var b = new SolidBrush(Pal.Text)) g.DrawString(t, fDockMin, b, tx, cy + 1 * k, sf);
+                tw = g.MeasureString(t, fDockMin, PointF.Empty, sf).Width;
+            }
+
+            float pd = 28 * k, playX = W - (S.Progress == 1 ? 12 : 8) * k - pd;
+            var playRect = new RectangleF(playX, cy - pd / 2, pd, pd);
+            float bx0 = tx + tw + 12 * k, bx1 = playX - 12 * k;
+            if ((S.Progress == 0 || S.Progress == 3) && bx1 - bx0 > 16 * k)
+            {
+                float bh = (S.Progress == 3 ? 10 : 4) * k;
+                Bar(g, new RectangleF(bx0, cy - bh / 2, bx1 - bx0, bh), false);
+            }
+            AddZone("time", new Rectangle(0, (int)oy, (int)playX - Px(4), (int)h0));
+            if (S.Progress == 1) Ring(g, playRect);
+            CircleButton(g, "play", running ? "\uE769" : "\uE768", playX, cy - pd / 2, pd, mc, true);
+
+            if (ClientSize.Height < Px(IslandH + IslandOverlap + 14)) return; // closed
+            float y2 = oy + h0, rowH = (IslandOpenH - IslandH) * k, cy2 = y2 + rowH / 2 - 2 * k;
+            using (var p = new Pen(Pal.Border)) g.DrawLine(p, pad, y2, W - pad, y2);
+            float eb = 26 * k;
+            IconButton(g, "expand", "\uE70D", W - 8 * k - eb, cy2 - eb / 2, eb, false);
+            IconButton(g, "reset", "\uE72C", W - 12 * k - 2 * eb, cy2 - eb / 2, eb, false);
+            using (var sf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                float lw;
+                using (var b = new SolidBrush(lc)) g.DrawString(label, fLabel, b, pad, cy2, sf);
+                lw = g.MeasureString(label, fLabel, PointF.Empty, sf).Width;
+                bool empty = string.IsNullOrEmpty(S.Task);
+                float x0 = pad + lw + 10 * k, x1 = W - 18 * k - 2 * eb;
+                using (var b = new SolidBrush(empty ? Pal.Dim : Pal.Muted))
+                    g.DrawString(empty ? "no task set" : S.Task, empty ? fTaskHint : fTask, b, new RectangleF(x0, cy2 - 11 * k, Math.Max(0, x1 - x0), 22 * k), sf);
+            }
+        }
+
+        // ---------------------------------------------------------- hotkeys, notes, weekly, ambient
+        void ApplyHotkeys()
+        {
+            if (!IsHandleCreated) return;
+            Native.UnregisterHotKey(Handle, 1);
+            Native.UnregisterHotKey(Handle, 2);
+            hotkeyError = null;
+            if (S.Hotkey <= 0) return;
+            uint mods = Hotkeys.Mods(S.Hotkey) | 0x4000; // MOD_NOREPEAT
+            bool a = Native.RegisterHotKey(Handle, 1, mods, (uint)Keys.Space);
+            bool b = Native.RegisterHotKey(Handle, 2, mods, (uint)Keys.N);
+            if (!a || !b)
+                hotkeyError = (a ? "" : Hotkeys.Names[S.Hotkey] + "+Space") + (!a && !b ? " and " : "") + (b ? "" : Hotkeys.Names[S.Hotkey] + "+N") +
+                              (!a && !b ? " are" : " is") + " already used by another app. Pick other keys in Settings > Focus.";
+        }
+
+        void UpdateAmbient()
+        {
+            bool want = S.Ambient > 0 && running && mode == Mode.Focus;
+            Ambient.Set(want ? Ambient.PathFor(S.Ambient, S.AmbientFile) : null, S.AmbientVolume);
+        }
+
+        void NoteTick()
+        {
+            if (DateTime.UtcNow < noteDue || dialogOpen) return;
+            foreach (Form f in Application.OpenForms) if (f is Celebration && f.Visible) return; // let it finish
+            noteTimer.Stop();
+            ShowNotePrompt();
+        }
+
+        void ShowNotePrompt()
+        {
+            if (noteForm != null && !noteForm.IsDisposed) noteForm.Close();
+            string sub = noteMinutes + " min of focus" + (string.IsNullOrEmpty(noteTask) ? "" : "  ·  " + noteTask);
+            var when = noteWhen;
+            var nf = new NoteForm(sub, Pal.Accent(S.Accent));
+            nf.Saved += text => history.AddNote(when, text);
+            var wa = Screen.FromRectangle(Bounds).WorkingArea;
+            int x, y;
+            if (Visible)
+            {
+                x = Left + Width / 2 - nf.Width / 2;
+                y = Bottom + Px(8);
+                if (y + nf.Height > wa.Bottom) y = Top - nf.Height - Px(8);
+            }
+            else { x = wa.Right - nf.Width - 16; y = wa.Bottom - nf.Height - 16; }
+            nf.Location = new Point(Math.Max(wa.Left, Math.Min(wa.Right - nf.Width, x)), Math.Max(wa.Top, Math.Min(wa.Bottom - nf.Height, y)));
+            noteForm = nf;
+            nf.Show(this);
+        }
+
+        // Once a week (the first time the app runs from Monday on), a note about last week.
+        void MaybeWeekly()
+        {
+            if (!S.WeeklySummary) return;
+            DateTime today = DateTime.Today;
+            DateTime monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+            string key = monday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (S.LastWeekly == key) return;
+            S.LastWeekly = key;
+            S.Save();
+            string title, body = history.WeekSummary(monday.AddDays(-7), out title);
+            if (body == null) return;
+            try { tray.ShowBalloonTip(10000, title, body + "\nClick to open History.", ToolTipIcon.Info); } catch { }
+            weeklyBalloon = true;
         }
 
         void PaintDocked(Graphics g, Color mc)
@@ -1663,12 +1877,13 @@ namespace FocusTimer
                 case "close": return "Hide to tray (Esc)";
                 case "settings": return "Settings";
                 case "compact": return "Mini mode (M)";
-                case "dock": return "Dock to the " + SideName + " edge (D)";
+                case "dock": return S.DockSide == 2 ? "Dock to the top of the screen (D)" : "Dock to the " + SideName + " edge (D)";
                 case "expand": return "Expand (D)";
                 case "task": return "Click to set your one task (T)";
                 case "taskdone": return queue.Next != null ? "Done - next: " + Short(queue.Next) + " (C)" : "Mark this task done (C)";
                 case "strip": return "Hover to peek - double-click to expand";
                 case "time":
+                    if (Island) return "Drag to move along the top - double-click to expand";
                     if (docked) return "Drag to move along the edge - double-click to expand";
                     return compact ? "Double-click to expand - scroll to change minutes" : "Click or scroll to change minutes";
                 default: return "";
@@ -1694,6 +1909,12 @@ namespace FocusTimer
             base.OnMouseMove(e);
             if (dockDrag)
             {
+                if (Island)
+                {
+                    // Island: slide along the top edge, onto another monitor's top if you go there.
+                    Bounds = DockedBounds(Screen.FromPoint(Cursor.Position), Cursor.Position.X - dragGrabX);
+                    return;
+                }
                 // Docked: slide along the edge only.
                 var wa = Screen.FromControl(this).WorkingArea;
                 Top = Math.Max(wa.Top, Math.Min(wa.Bottom - Height, Cursor.Position.Y - dragGrabY));
@@ -1709,6 +1930,7 @@ namespace FocusTimer
                 {
                     dockDrag = true;
                     dragGrabY = downPt.Y;
+                    dragGrabX = downPt.X;
                     Capture = true;
                     return;
                 }
