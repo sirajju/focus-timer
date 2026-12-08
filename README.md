@@ -31,6 +31,8 @@ Each release also lists SHA-256 checksums.
 - **Task queue:** press `Q` (or right-click → *Task queue*) to line up what comes next. When a task is finished, click the **✓** on the task line (or press `C`): it's logged as done and the next task moves up. The `+2` next to it shows how many are waiting.
 - **Global hotkey:** `Alt+Shift+Space` starts or pauses and `Alt+Shift+N` skips, from any app (change the modifier to `Ctrl+Alt` or `Ctrl+Shift`, or turn it off, in *Settings > Focus*). If another app already uses the keys, the timer tells you.
 - **Ambient sound:** brown, pink or white noise, or your own `.wav`/`.mp3`, loops softly while a focus session is counting and stops on pause or break (*Settings > Focus*, with volume). The noise files are generated on your PC the first time you pick one.
+- **Auto-pause when you step away:** if there's no mouse or keyboard input for 5 minutes during focus (2 or 10, or off, in *Settings > Focus*), the timer pauses as of the moment you left, so that time isn't counted. When you're back, a small *Welcome back* box offers **Resume**, or **Count it too** if you were working away from the keyboard (reading, a call).
+- **Distraction guard** (off by default, *Settings > Focus*): list the apps and sites that pull you away (`YouTube, Instagram, discord, steam`). During focus, opening one gets a gentle reminder with **Back to work** (minimises it) or **Allow 5 min**, or, in *Minimise it* mode, it's minimised straight away. Entries match window titles, so browser tabs count, and app names. It only looks at the active window, once a second, and only while a focus session is counting.
 - **Session notes:** when a focus session ends, a small "What did you get done?" box appears (without stealing focus from what you're typing). Enter saves it to History, Esc skips it, and it disappears by itself after 3 minutes. Turn it off in *Settings > Focus*.
 - **History & streaks:** press `H` for today's and this week's focus time, your current and best streak, a 14-day chart, your top tasks, and recently finished tasks and session notes. **Export CSV...** saves everything (date, time, type, minutes, task, note) as a spreadsheet.
 - **Weekly summary:** on Monday (the first time the timer runs that week) a notification sums up last week: total focus, sessions, your best day and tasks done. Click it to open History. The header shows today's count and your streak (e.g. *3 today · 5-day streak*).
@@ -44,7 +46,7 @@ When time is up you get:
 
 Then it moves to a break (and back to focus afterwards). The sound and the celebration can each be turned off in Settings, which also has a **Test** button for sounds and a **Preview** link for the celebration.
 
-**Gentle nudges** (off by default, *Settings > Focus*): if the timer has sat idle for 5, 10 or 20 minutes while you're at the PC, the play button pulses softly for a few seconds. Nothing pops up, and it stays quiet while you're away.
+**Gentle nudges** (off by default, *Settings > Alerts*): if the timer has sat idle for 5, 10 or 20 minutes while you're at the PC, the play button pulses softly for a few seconds. Nothing pops up, and it stays quiet while you're away.
 
 | Key | Action |
 |---|---|
@@ -67,8 +69,8 @@ Then it moves to a break (and back to focus afterwards). The sound and the celeb
 Every change previews live on the timer. **Cancel** undoes it.
 
 - **Timer:** focus, break and long-break length, how often long breaks come, your presets, start counting when the app opens, auto-start the next session, launch with Windows, always on top.
-- **Focus:** ambient sound and its volume, ask what you got done after each session, the weekly summary, the global hotkey, gentle nudges.
-- **Alerts:** separate sounds for *focus done*, *break over* and the heads-up (built-in or your own `.wav`, each with **Test**), the celebration (with **Preview**).
+- **Focus:** ambient sound and its volume, auto-pause when you step away, the distraction guard and its list, the global hotkey.
+- **Alerts:** separate sounds for *focus done*, *break over* and the heads-up (built-in or your own `.wav`, each with **Test**), the celebration (with **Preview**), ask what you got done after each session, the weekly summary, gentle nudges.
 - **Appearance:**
   - **Theme:** Dark, Midnight (OLED black), Slate or Light.
   - **Accent:** 8 accent colours, or pick any colour with **+**.

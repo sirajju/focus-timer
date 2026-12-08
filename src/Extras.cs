@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -184,6 +187,118 @@ namespace FocusTimer
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) expire.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    // ------------------------------------------------------------------ distraction guard
+    // Matches the window you're using against your list: a word in its title (so browser
+    // tabs like "YouTube" count) or an app's process name (like "steam" or "discord.exe").
+    static class Guard
+    {
+        public static readonly string[] Modes = { "Off", "Remind me", "Minimise it" };
+        public const string DefaultList = "YouTube, Instagram, Facebook, Netflix, Reddit";
+
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+
+        public static Func<IntPtr> Foreground = GetForegroundWindow; // replaceable in tests
+        static readonly int ownPid = Process.GetCurrentProcess().Id;
+        static uint lastPid;
+        static string lastProc = "";
+
+        public static List<string> Terms(string list)
+        {
+            return (list ?? "").Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // The list entry the foreground window matches, or null.
+        public static string Match(string list, out IntPtr hwnd)
+        {
+            hwnd = Foreground();
+            if (hwnd == IntPtr.Zero) return null;
+            var terms = Terms(list);
+            if (terms.Count == 0) return null;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == 0 || pid == ownPid) return null;
+            if (pid != lastPid)
+            {
+                lastPid = pid;
+                lastProc = "";
+                try { using (var pr = Process.GetProcessById((int)pid)) lastProc = pr.ProcessName; } catch { }
+            }
+            var sb = new StringBuilder(512);
+            GetWindowText(hwnd, sb, sb.Capacity);
+            return MatchText(terms, sb.ToString(), lastProc);
+        }
+
+        public static string MatchText(List<string> terms, string title, string proc)
+        {
+            foreach (var t in terms)
+            {
+                string bare = t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? t.Substring(0, t.Length - 4) : t;
+                if (proc.Length > 0 && string.Equals(proc, bare, StringComparison.OrdinalIgnoreCase)) return t;
+                if (title.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) return t;
+            }
+            return null;
+        }
+
+        public static void Minimise(IntPtr h) { if (IsWindow(h)) ShowWindow(h, 6); }           // SW_MINIMIZE
+        public static void Restore(IntPtr h) { if (IsWindow(h)) { ShowWindow(h, 9); SetForegroundWindow(h); } } // SW_RESTORE
+    }
+
+    // ------------------------------------------------------------------ small prompt
+    // A title, a line or two of text and up to two buttons. Doesn't take focus from the app
+    // you're in. Closing it (X or Esc) picks neither button.
+    class PromptBubble : DarkDialog
+    {
+        const int W = 380;
+        readonly Timer expire = new Timer();
+        public event Action Primary, Secondary;
+
+        public PromptBubble(string title, string body, string primary, string secondary, Color accent, int autoCloseSeconds)
+        {
+            SuspendLayout();
+            Text = "Focus Timer";
+            StartPosition = FormStartPosition.Manual;
+            Lbl(title, 20, 16, Ui.Text, 11f, true);
+            var b = Lbl(body, 20, 46, Ui.Muted, 9f, false);
+            b.AutoSize = false; b.Size = new Size(W - 40, 40); b.UseMnemonic = false;
+            var ok = Btn(primary, true, accent, W - 20 - 120, 98, 120);
+            ok.Click += delegate { Close(); if (Primary != null) Primary(); };
+            if (secondary != null)
+            {
+                var alt = Btn(secondary, false, accent, W - 20 - 120 - 8 - 120, 98, 120);
+                alt.Click += delegate { Close(); if (Secondary != null) Secondary(); };
+            }
+            ClientSize = new Size(W, 98 + 32 + 18);
+            if (autoCloseSeconds > 0)
+            {
+                expire.Interval = autoCloseSeconds * 1000;
+                expire.Tick += delegate { expire.Stop(); Close(); };
+                expire.Start();
+            }
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override bool ProcessDialogKey(Keys k)
+        {
+            if (k == Keys.Escape) { Close(); return true; }
+            return base.ProcessDialogKey(k);
+        }
 
         protected override void Dispose(bool disposing)
         {

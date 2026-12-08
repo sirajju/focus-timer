@@ -31,6 +31,9 @@ namespace FocusTimer
         public bool WeeklySummary = true;  // Monday notification about last week
         public string LastWeekly = "";     // Monday (yyyy-MM-dd) of the week last summarised
         public int Hotkey = 1;             // Hotkeys.Names: modifier for the global hotkeys
+        public int AwayMinutes = 5;        // pause focus after this long with no input; 0 = off
+        public int GuardMode = 0;          // Guard.Modes: 0 off, 1 remind, 2 minimise
+        public string GuardList = FocusTimer.Guard.DefaultList;
         public int NudgeMinutes = 0;   // pulse the play button after this long idle; 0 = off
 
         // ---- app
@@ -84,6 +87,7 @@ namespace FocusTimer
             BreakSoundChoice = o.BreakSoundChoice; BreakSoundFile = o.BreakSoundFile; HeadsUpChoice = o.HeadsUpChoice; HeadsUpFile = o.HeadsUpFile; NudgeMinutes = o.NudgeMinutes;
             Ambient = o.Ambient; AmbientFile = o.AmbientFile; AmbientVolume = o.AmbientVolume;
             AskNotes = o.AskNotes; WeeklySummary = o.WeeklySummary; Hotkey = o.Hotkey;
+            AwayMinutes = o.AwayMinutes; GuardMode = o.GuardMode; GuardList = o.GuardList;
             CheckUpdates = o.CheckUpdates;
             Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; BreakColor = o.BreakColor; UiScale = o.UiScale;
             TimeFont = o.TimeFont; Progress = o.Progress; Corners = o.Corners; Opacity = o.Opacity;
@@ -131,6 +135,9 @@ namespace FocusTimer
             s.WeeklySummary = Bool(d, "WeeklySummary", s.WeeklySummary);
             s.LastWeekly = Str(d, "LastWeekly", s.LastWeekly);
             s.Hotkey = Int(d, "Hotkey", s.Hotkey, 0, Hotkeys.Names.Length - 1);
+            s.AwayMinutes = Int(d, "AwayMinutes", s.AwayMinutes, 0, 120);
+            s.GuardMode = Int(d, "GuardMode", s.GuardMode, 0, FocusTimer.Guard.Modes.Length - 1);
+            s.GuardList = Str(d, "GuardList", s.GuardList);
             s.NudgeMinutes = Int(d, "NudgeMinutes", s.NudgeMinutes, 0, 120);
             s.CheckUpdates = Bool(d, "CheckUpdates", s.CheckUpdates);
             s.InstallPrompted = Bool(d, "InstallPrompted", s.InstallPrompted);
@@ -199,6 +206,8 @@ namespace FocusTimer
                 Put(sb, "AskNotes", AskNotes); Put(sb, "WeeklySummary", WeeklySummary);
                 sb.AppendLine("LastWeekly=" + (LastWeekly ?? ""));
                 Put(sb, "Hotkey", Hotkey);
+                Put(sb, "AwayMinutes", AwayMinutes); Put(sb, "GuardMode", GuardMode);
+                sb.AppendLine("GuardList=" + (GuardList ?? "").Replace("\r", " ").Replace("\n", " "));
                 Put(sb, "HeadsUp", HeadsUp); Put(sb, "NudgeMinutes", NudgeMinutes);
                 Put(sb, "CheckUpdates", CheckUpdates); Put(sb, "InstallPrompted", InstallPrompted);
                 sb.AppendLine("LastUpdateCheck=" + LastUpdateCheck.ToString(CultureInfo.InvariantCulture));

@@ -61,6 +61,12 @@ namespace FocusTimer
         string noteTask;
         NoteForm noteForm;
         readonly Timer noteTimer = new Timer { Interval = 500 };
+        // auto-pause when away, distraction guard
+        readonly Timer watchTimer = new Timer { Interval = 1000 };
+        bool awayPaused;
+        DateTime awayFromUtc, guardShownUtc, guardSnoozeUtc;
+        IntPtr guardHwnd;
+        PromptBubble awayBubble, guardBubble;
         Size slideFromSize, slideToSize;
 
         // history, task queue, long breaks, nudges, updates
@@ -130,6 +136,7 @@ namespace FocusTimer
             updateTimer.Interval = 60 * 1000;
             updateTimer.Tick += delegate { if (staged != null) TryApplyStaged(); else MaybeCheckUpdates(); MaybeWeekly(); };
             noteTimer.Tick += delegate { NoteTick(); };
+            watchTimer.Tick += delegate { WatchTick(); };
             flashTimer.Interval = 280;
             flashTimer.Tick += delegate
             {
@@ -444,6 +451,8 @@ namespace FocusTimer
         // ---------------------------------------------------------- timer logic
         void Start()
         {
+            awayPaused = false;
+            if (awayBubble != null && !awayBubble.IsDisposed) awayBubble.Close();
             if (remaining <= TimeSpan.Zero) remaining = total;
             endUtc = DateTime.UtcNow + remaining;
             running = true;
@@ -581,6 +590,7 @@ namespace FocusTimer
         void Refresh2()
         {
             UpdateAmbient();
+            UpdateWatch();
             lastSec = -1;
             Invalidate();
             UpdateTray(true);
@@ -828,7 +838,7 @@ namespace FocusTimer
 
         void NudgeCheck()
         {
-            if (running || nudging || !Visible || dialogOpen || editing || (IsStrip && !peek)) return;
+            if (running || nudging || awayPaused || !Visible || dialogOpen || editing || (IsStrip && !peek)) return;
             var now = DateTime.UtcNow;
             double need = S.NudgeMinutes;
             if (need <= 0 || (now - idleSince).TotalMinutes < need || (now - lastNudge).TotalMinutes < need) return;
@@ -1699,6 +1709,110 @@ namespace FocusTimer
             if (!a || !b)
                 hotkeyError = (a ? "" : Hotkeys.Names[S.Hotkey] + "+Space") + (!a && !b ? " and " : "") + (b ? "" : Hotkeys.Names[S.Hotkey] + "+N") +
                               (!a && !b ? " are" : " is") + " already used by another app. Pick other keys in Settings > Focus.";
+        }
+
+        // ---------------------------------------------------------- away pause, distraction guard
+        void UpdateWatch()
+        {
+            bool on = awayPaused || (running && mode == Mode.Focus && (S.AwayMinutes > 0 || S.GuardMode > 0));
+            if (on && !watchTimer.Enabled) watchTimer.Start();
+            else if (!on && watchTimer.Enabled) watchTimer.Stop();
+        }
+
+        void WatchTick()
+        {
+            if (awayPaused)
+            {
+                if (running || mode != Mode.Focus) { awayPaused = false; UpdateWatch(); return; }
+                if (awayBubble == null && Native.IdleSeconds() < 2) ShowAwayPrompt(); // you're back
+                return;
+            }
+            if (!running || mode != Mode.Focus) return;
+            double idle = Native.IdleSeconds();
+            if (S.AwayMinutes > 0 && idle >= S.AwayMinutes * 60) { AwayPause(idle); return; }
+            if (S.GuardMode > 0 && !dialogOpen && idle < 30) GuardCheck();
+        }
+
+        // Pauses as of the moment you left, so the time away doesn't count as focus.
+        void AwayPause(double idleSeconds)
+        {
+            awayFromUtc = DateTime.UtcNow.AddSeconds(-idleSeconds);
+            Pause();
+            remaining += TimeSpan.FromSeconds(idleSeconds);
+            if (remaining > total) remaining = total;
+            awayPaused = true;
+            Refresh2();
+        }
+
+        void ShowAwayPrompt()
+        {
+            var away = DateTime.UtcNow - awayFromUtc;
+            int mins = Math.Max(1, (int)Math.Round(away.TotalMinutes));
+            string at = awayFromUtc.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
+            var b = new PromptBubble("Welcome back",
+                "Focus paused at " + at + " when you stepped away (" + mins + " min). That time wasn't counted.",
+                "Resume", "Count it too", Pal.Accent(S.Accent), 0);
+            b.Primary += delegate { Start(); };
+            b.Secondary += delegate
+            {
+                var left = remaining - (DateTime.UtcNow - awayFromUtc);
+                remaining = left > TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1);
+                Start();
+            };
+            b.FormClosed += delegate { awayBubble = null; awayPaused = false; UpdateWatch(); };
+            awayBubble = b;
+            PlaceBubble(b, Screen.FromRectangle(Bounds));
+            b.Show(this);
+        }
+
+        void GuardCheck()
+        {
+            var now = DateTime.UtcNow;
+            if (now < guardSnoozeUtc) return;
+            IntPtr h;
+            string term = Guard.Match(S.GuardList, out h);
+            if (term == null) { guardHwnd = IntPtr.Zero; return; }
+            if (h == guardHwnd && (now - guardShownUtc).TotalSeconds < 60) return; // already told you about this one
+            if (guardBubble != null && !guardBubble.IsDisposed) guardBubble.Close();
+            guardHwnd = h;
+            guardShownUtc = now;
+            string doing = string.IsNullOrEmpty(S.Task) ? "You're focusing" : "You're focusing on " + S.Task;
+            doing += " (" + MinutesLeft + " min left).";
+            bool minimise = S.GuardMode == 2;
+            if (minimise) Guard.Minimise(h);
+            var b = new PromptBubble(minimise ? "Minimised " + term : term + " during focus?",
+                minimise ? doing : term + " is on your distraction list. " + doing,
+                "Back to work", "Allow 5 min", Pal.Accent(S.Accent), 20);
+            var target = h;
+            if (!minimise) b.Primary += delegate { Guard.Minimise(target); };
+            b.Secondary += delegate
+            {
+                guardSnoozeUtc = DateTime.UtcNow.AddMinutes(5);
+                if (minimise) Guard.Restore(target);
+            };
+            b.FormClosed += delegate { if (guardBubble == b) guardBubble = null; };
+            guardBubble = b;
+            Screen sc;
+            try { sc = Screen.FromHandle(h); } catch { sc = Screen.PrimaryScreen; }
+            var wa = sc.WorkingArea;
+            b.Location = new Point(wa.Left + (wa.Width - b.Width) / 2, wa.Top + Px(Island ? IslandOpenH + 16 : 24));
+            b.Show(this);
+            if (IsStrip || Island) peekUntil = DateTime.UtcNow.AddSeconds(4);
+        }
+
+        // Next to the timer if it's showing, otherwise bottom-right.
+        void PlaceBubble(Form f, Screen sc)
+        {
+            var wa = sc.WorkingArea;
+            int x, y;
+            if (Visible)
+            {
+                x = Left + Width / 2 - f.Width / 2;
+                y = Bottom + Px(8);
+                if (y + f.Height > wa.Bottom) y = Top - f.Height - Px(8);
+            }
+            else { x = wa.Right - f.Width - 16; y = wa.Bottom - f.Height - 16; }
+            f.Location = new Point(Math.Max(wa.Left, Math.Min(wa.Right - f.Width, x)), Math.Max(wa.Top, Math.Min(wa.Bottom - f.Height, y)));
         }
 
         void UpdateAmbient()

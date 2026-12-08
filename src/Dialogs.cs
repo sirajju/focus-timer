@@ -136,7 +136,8 @@ namespace FocusTimer
         TrackBar ambVol;
         Label ambVolLbl;
         Toggle tNotes, tWeekly;
-        Segmented sHotkey;
+        Segmented sHotkey, sAway, sGuard;
+        TextBox guardList;
         readonly Timer ambTest = new Timer { Interval = 6000 };
 
         // One sound picker: built-in choices plus a custom .wav.
@@ -151,6 +152,7 @@ namespace FocusTimer
             public Action<string> Test;
         }
         static readonly int[] NudgeValues = { 0, 5, 10, 20 };
+        static readonly int[] AwayValues = { 0, 2, 5, 10 };
         // Appearance tab
         Segmented sTheme, sScale, sFont, sProgress, sCorners;
         // Stored progress values (0 bar, 1 ring, 2 hidden, 3 wave) vs. the order shown in the picker.
@@ -252,7 +254,18 @@ namespace FocusTimer
             tCelebrate = ToggleRow("Celebration animation", Draft.Celebrate, ref y);
             Link("Preview", W - 20 - 38 - 64, y - 32, () => { if (celebratePreview != null) celebratePreview(Pal.Accent(accent)); });
             y += 6;
-            return y + 4;
+
+            Section("AFTER EACH SESSION", ref y);
+            tNotes = ToggleRow("Ask what I got done (saved in History)", Draft.AskNotes, ref y);
+            tWeekly = ToggleRow("Weekly summary on Mondays", Draft.WeeklySummary, ref y);
+            y += 4;
+
+            Section("GENTLE NUDGES", ref y);
+            int ni = Array.IndexOf(NudgeValues, Draft.NudgeMinutes);
+            sNudge = SegRow("When idle for", new[] { "Off", "5 min", "10 min", "20 min" }, ni < 0 ? 0 : ni, ref y);
+            Lbl("If the timer sits idle that long while you're at the PC, the play", 20, y - 2, Ui.Dim, 8f, false);
+            Lbl("button pulses softly for a few seconds. Nothing pops up.", 20, y + 16, Ui.Dim, 8f, false);
+            return y + 44;
         }
 
         int BuildFocusPage()
@@ -275,22 +288,34 @@ namespace FocusTimer
             Lbl("Plays only while a focus session is counting.", 20, y - 6, Ui.Dim, 8f, false);
             y += 20;
 
-            Section("AFTER EACH SESSION", ref y);
-            tNotes = ToggleRow("Ask what I got done (saved in History)", Draft.AskNotes, ref y);
-            tWeekly = ToggleRow("Weekly summary on Mondays", Draft.WeeklySummary, ref y);
-            y += 4;
+            Section("WHEN YOU STEP AWAY", ref y);
+            int ai = Array.IndexOf(AwayValues, Draft.AwayMinutes);
+            sAway = SegRow("Pause focus after", new[] { "Off", "2 min", "5 min", "10 min" }, ai < 0 ? 2 : ai, ref y);
+            Lbl("No mouse or keyboard for that long: focus pauses and the time", 20, y - 4, Ui.Dim, 8f, false);
+            Lbl("away isn't counted. When you're back you can count it anyway.", 20, y + 14, Ui.Dim, 8f, false);
+            y += 42;
+
+            Section("DISTRACTION GUARD", ref y);
+            sGuard = SegRow("During focus", Guard.Modes, Draft.GuardMode, ref y);
+            Lbl("Apps and sites", 20, y + 6, Ui.Text, 9f, false);
+            var gh = new Panel { Location = new Point(W - 20 - SegW - 60, y), Size = new Size(SegW + 60, 30), BackColor = Ui.Surface };
+            guardList = new TextBox
+            {
+                BorderStyle = BorderStyle.None, BackColor = Ui.Surface, ForeColor = Ui.Text,
+                Location = new Point(10, 7), Width = SegW + 40, Text = Draft.GuardList ?? "", MaxLength = 400,
+            };
+            guardList.TextChanged += delegate { Changed(); };
+            gh.Controls.Add(guardList);
+            Host.Controls.Add(gh);
+            y += 40;
+            Lbl("Comma-separated. Matches window titles (so browser tabs too)", 20, y - 4, Ui.Dim, 8f, false);
+            Lbl("and app names like discord or steam.", 20, y + 14, Ui.Dim, 8f, false);
+            y += 42;
 
             Section("GLOBAL HOTKEY", ref y);
             sHotkey = SegRow("Works in any app", Hotkeys.Names, Draft.Hotkey, ref y);
             Lbl("+ Space  start / pause      + N  skip to the next session", 20, y - 4, Ui.Dim, 8f, false);
-            y += 22;
-
-            Section("GENTLE NUDGES", ref y);
-            int ni = Array.IndexOf(NudgeValues, Draft.NudgeMinutes);
-            sNudge = SegRow("When idle for", new[] { "Off", "5 min", "10 min", "20 min" }, ni < 0 ? 0 : ni, ref y);
-            Lbl("If the timer sits idle that long while you're at the PC, the play", 20, y - 2, Ui.Dim, 8f, false);
-            Lbl("button pulses softly for a few seconds. Nothing pops up.", 20, y + 16, Ui.Dim, 8f, false);
-            return y + 44;
+            return y + 22;
         }
 
         // Plays the ambient sound for a few seconds, then hands control back to the timer.
@@ -618,6 +643,9 @@ namespace FocusTimer
             Draft.AskNotes = tNotes.Checked;
             Draft.WeeklySummary = tWeekly.Checked;
             Draft.Hotkey = sHotkey.Index;
+            Draft.AwayMinutes = AwayValues[sAway.Index];
+            Draft.GuardMode = sGuard.Index;
+            Draft.GuardList = string.Join(", ", Guard.Terms(guardList.Text).ToArray());
             Draft.HeadsUp = tHeadsUp.Checked;
             Draft.Celebrate = tCelebrate.Checked;
             Draft.NudgeMinutes = NudgeValues[sNudge.Index];
