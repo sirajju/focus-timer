@@ -13,7 +13,9 @@ It's a single ~130 KB `.exe` with nothing to install, and it idles at only a few
 
 ## Download
 Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. There's no installer; it needs only the .NET Framework 4.x that ships with Windows 10/11.
-Windows SmartScreen may warn the first time because the exe isn't code-signed: click *More info → Run anyway*.
+Windows SmartScreen may warn the first time because the exe isn't code-signed yet: click *More info → Run anyway*.
+
+**Smart App Control (Windows 11):** when it's on, Windows blocks unsigned apps outright, with no *Run anyway* option. Code signing through SignPath is being set up (see the [Code signing policy](CODE_SIGNING_POLICY.md)). Until a signed release is out, PCs with Smart App Control on can't run the exe. You could turn Smart App Control off (Windows Security → App & browser control → Smart App Control settings), but on some Windows versions it can't be turned back on without resetting Windows.
 Each release also lists SHA-256 checksums.
 
 ## Use it
@@ -69,6 +71,12 @@ Right-click → *Theme* switches themes quickly.
 Settings are stored in `%APPDATA%\FocusTimer\settings.ini`. *Launch with Windows* uses the per-user
 `HKCU\...\Run` key, so it needs no admin rights.
 
+## Uninstall
+There's no installer. In Settings, turn off *Launch when Windows starts*, then right-click the tray icon → *Exit*. Delete `FocusTimer.exe` and the `%APPDATA%\FocusTimer` folder.
+
+## Privacy
+Focus Timer makes no network connections. Settings stay on your PC in `%APPDATA%\FocusTimer`.
+
 ## Rebuild
 Run `build.cmd`. It uses the C# compiler built into Windows (.NET Framework 4.x), so there's nothing to install.
 
@@ -79,6 +87,9 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 The tag's version is stamped into the exe. To rebuild an existing tag, run the **Release** workflow by hand from the Actions tab.
+
+## Code signing policy
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the full [Code signing policy](CODE_SIGNING_POLICY.md).
 
 ## License
 [MIT](LICENSE)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for Focus Timer.
+  Paste this into SignPath: Project "focus-timer" > Artifact configurations > (default).
+  The Release workflow uploads FocusTimer.exe with actions/upload-artifact, which wraps it in a ZIP,
+  so the root element is <zip-file>. Product name is enforced to match the project, as the
+  SignPath Foundation terms require; the version is stamped from the git tag by the workflow.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="FocusTimer.exe" product-name="Focus Timer" product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

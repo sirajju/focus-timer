@@ -3,6 +3,11 @@ name: Release
 # Push a version tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`) to build
 # FocusTimer.exe on Windows and publish it as a GitHub Release.
 # It can also be started by hand from the Actions tab to (re)build an existing tag.
+#
+# Code signing (SignPath, see CODE_SIGNING_POLICY.md) switches on automatically once the
+# repository has the secret SIGNPATH_API_TOKEN and the variable SIGNPATH_ORGANIZATION_ID.
+# Optional variables: SIGNPATH_PROJECT_SLUG (default focus-timer) and
+# SIGNPATH_SIGNING_POLICY_SLUG (default release-signing). Without them, releases are unsigned.
 on:
   push:
     tags: ['v*']
@@ -14,12 +19,14 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
     runs-on: windows-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      SIGN: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,10 +40,44 @@ jobs:
           $app = 'src/App.cs'
           (Get-Content $app -Raw) -replace 'Version\("[\d.]+"\)', "Version(`"$v.0`")" | Set-Content $app -NoNewline
           Select-String -Path $app -Pattern 'Version\('
+          "FILE_VERSION=$v.0" >> $env:GITHUB_ENV
 
       - name: Build
         shell: cmd
         run: call .\build.cmd
+
+      - name: Upload unsigned exe for signing
+        id: unsigned
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned
+          path: FocusTimer.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath (waits for manual approval)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'focus-timer' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 14400
+          output-artifact-directory: signed
+          parameters: |
+            version: ${{ toJSON(env.FILE_VERSION) }}
+
+      - name: Use signed exe
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item signed/FocusTimer.exe FocusTimer.exe -Force
+          $sig = Get-AuthenticodeSignature FocusTimer.exe
+          "Signature: $($sig.Status) by $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw 'Signed exe has no valid signature' }
 
       - name: Package
         shell: pwsh
