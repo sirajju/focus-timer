@@ -163,6 +163,13 @@ namespace FocusTimer
         {
             base.OnHandleCreated(e);
             ApplyCorners();
+            Native.SetProp(Handle, Program.WindowTag, new IntPtr(1));   // lets --quit and a second launch find us
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            Native.RemoveProp(Handle, Program.WindowTag);
+            base.OnHandleDestroyed(e);
         }
 
         protected override void OnVisibleChanged(EventArgs e)

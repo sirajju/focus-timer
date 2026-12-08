@@ -61,7 +61,7 @@ namespace FocusTimer
                 if (!created)
                 {
                     // Already running: ask the existing instance to show itself.
-                    Native.PostMessage(new IntPtr(0xffff), WM_SHOWME, IntPtr.Zero, IntPtr.Zero);
+                    PostToRunning(WM_SHOWME);
                     return;
                 }
                 Updater.CleanUp(Application.ExecutablePath);
@@ -101,9 +101,22 @@ namespace FocusTimer
         }
 
         // Asks a running copy to exit gracefully, then waits until it has.
+        // The timer window is owned (ShowInTaskbar = false), and HWND_BROADCAST skips owned windows,
+        // so find it by the property it sets on itself and post to it directly.
+        public const string WindowTag = "FocusTimer.Window.7f3a";
+
+        static void PostToRunning(int msg)
+        {
+            Native.EnumWindows((h, l) =>
+            {
+                if (Native.GetProp(h, WindowTag) != IntPtr.Zero) Native.PostMessage(h, msg, IntPtr.Zero, IntPtr.Zero);
+                return true;
+            }, IntPtr.Zero);
+        }
+
         static void QuitRunning(int ms)
         {
-            Native.PostMessage(new IntPtr(0xffff), WM_QUITAPP, IntPtr.Zero, IntPtr.Zero);
+            PostToRunning(WM_QUITAPP);
             var sw = System.Diagnostics.Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < ms)
             {
@@ -133,6 +146,11 @@ namespace FocusTimer
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string s);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        public delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h, string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SetProp(IntPtr h, string name, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr h, string name);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
