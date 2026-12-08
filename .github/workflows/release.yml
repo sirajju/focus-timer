@@ -21,7 +21,7 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
 
@@ -44,9 +44,10 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item FocusTimer.exe dist/FocusTimer.exe
           Compress-Archive -Path FocusTimer.exe, README.md -DestinationPath "dist/FocusTimer-$env:TAG.zip"
-          Get-ChildItem dist | Get-FileHash -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Set-Content dist/SHA256SUMS.txt
+          # LF line endings so `sha256sum -c SHA256SUMS.txt` works on Linux/macOS/Git Bash
+          $sums = Get-ChildItem dist | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
           Get-Content dist/SHA256SUMS.txt
           (Get-Item FocusTimer.exe).VersionInfo.FileVersion
 
