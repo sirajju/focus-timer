@@ -19,12 +19,17 @@ Only `FocusTimer.exe`, built by the Release workflow from a version tag (`vX.Y.Z
 ## Privacy policy
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-Focus Timer makes no network connections at all. It stores its settings locally in `%APPDATA%\FocusTimer\settings.ini`.
+The only network use is the optional update check. It is offered as a checkbox when you install, and can be turned on or off any time in *Settings > About*. When it's on, Focus Timer asks `api.github.com` once a day for the latest release of this repository. If you accept an update, it downloads the new `FocusTimer.exe` and its checksum file from `github.com`. These requests carry nothing about you, your tasks or your history (GitHub sees an ordinary web request from your IP address). With update checks off, Focus Timer makes no network connections.
+
+Settings, the task queue and history are stored locally in `%APPDATA%\FocusTimer`.
 
 ## System changes and uninstalling
-Focus Timer has no installer. The only change it makes outside its own settings folder is an optional *Launch when Windows starts* entry in the per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` key, and only if you turn that on in Settings.
+On first run, Focus Timer offers a per-user install (no admin rights). If you accept, it:
+- copies itself to `%LOCALAPPDATA%\Programs\FocusTimer\FocusTimer.exe`
+- adds a *Focus Timer* shortcut to your Start menu
+- adds an uninstall entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FocusTimer` (shown in *Settings > Apps*)
+- adds a *Launch when Windows starts* entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, only if you leave that option on
 
-To uninstall:
-1. In Settings, turn off *Launch when Windows starts* (this removes the Run entry).
-2. Right-click the tray icon → *Exit*.
-3. Delete `FocusTimer.exe` and the `%APPDATA%\FocusTimer` folder.
+To uninstall an installed copy, use *Settings > Apps > Focus Timer > Uninstall* (or run `FocusTimer.exe --uninstall`). It removes all of the above and asks whether to delete your data in `%APPDATA%\FocusTimer`.
+
+A portable copy (you chose *Just run it*) changes nothing outside `%APPDATA%\FocusTimer`, apart from the optional Run entry. To remove it: in Settings, turn off *Launch when Windows starts*, right-click the tray icon → *Exit*, and delete `FocusTimer.exe` and the `%APPDATA%\FocusTimer` folder.

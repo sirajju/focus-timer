@@ -25,8 +25,15 @@ namespace FocusTimer
 {
     static class Program
     {
-        public static int WM_SHOWME;
+        public static int WM_SHOWME, WM_QUITAPP;
+        public static bool JustUpdated;
+        const string MutexName = "Local\\FocusTimer.SingleInstance.7f3a";
 
+        // Command line:
+        //   --quit              ask a running Focus Timer to exit (its session is saved)
+        //   --uninstall [--quiet]   remove the per-user install (used by Settings > Apps)
+        //   --wait <pid>        start once that process has exited (used for restarts)
+        //   --updated           show the "updated" note after an update restart
         [STAThread]
         static void Main(string[] args)
         {
@@ -37,8 +44,19 @@ namespace FocusTimer
             }
             try { Native.SetProcessDPIAware(); } catch { }
             WM_SHOWME = Native.RegisterWindowMessage("FocusTimer.ShowMe.7f3a");
+            WM_QUITAPP = Native.RegisterWindowMessage("FocusTimer.Quit.7f3a");
+            var a = new List<string>(args);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (a.Contains("--quit")) { QuitRunning(8000); return; }
+            if (a.Contains("--uninstall")) { Uninstall(a.Contains("--quiet")); return; }
+            int wi = a.IndexOf("--wait"), pid;
+            if (wi >= 0 && wi + 1 < a.Count && int.TryParse(a[wi + 1], out pid))
+                try { System.Diagnostics.Process.GetProcessById(pid).WaitForExit(15000); } catch { }
+            JustUpdated = a.Contains("--updated");
+
             bool created;
-            using (var mtx = new System.Threading.Mutex(true, "Local\\FocusTimer.SingleInstance.7f3a", out created))
+            using (var mtx = new System.Threading.Mutex(true, MutexName, out created))
             {
                 if (!created)
                 {
@@ -46,11 +64,66 @@ namespace FocusTimer
                     Native.PostMessage(new IntPtr(0xffff), WM_SHOWME, IntPtr.Zero, IntPtr.Zero);
                     return;
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
+                Updater.CleanUp(Application.ExecutablePath);
+                if (OfferInstall()) return; // the installed copy starts instead
                 Application.Run(new TimerForm());
                 GC.KeepAlive(mtx);
             }
+        }
+
+        // First run of a downloaded exe: offer a per-user install. Asked once.
+        static bool OfferInstall()
+        {
+            if (Installer.IsInstalledCopy || Installer.IsInstalled) return false;
+            var s = Settings.Load();
+            if (s.InstallPrompted) return false;
+            bool install, startup, updates;
+            using (var d = new InstallDialog())
+            {
+                install = d.ShowDialog() == DialogResult.Yes;
+                startup = d.Startup.Checked;
+                updates = d.Updates.Checked;
+            }
+            s.InstallPrompted = true;
+            s.CheckUpdates = updates;
+            s.Save();
+            if (!install) return false;
+            try { Installer.Install(startup); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Focus Timer couldn't be installed:\n" + ex.Message + "\n\nIt will run from here instead.", "Focus Timer",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            try { System.Diagnostics.Process.Start(Installer.ExePath, "--wait " + System.Diagnostics.Process.GetCurrentProcess().Id); }
+            catch { return false; }
+            return true;
+        }
+
+        // Asks a running copy to exit gracefully, then waits until it has.
+        static void QuitRunning(int ms)
+        {
+            Native.PostMessage(new IntPtr(0xffff), WM_QUITAPP, IntPtr.Zero, IntPtr.Zero);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < ms)
+            {
+                try { using (System.Threading.Mutex.OpenExisting(MutexName)) { } }
+                catch { return; } // no instance left
+                System.Threading.Thread.Sleep(100);
+            }
+        }
+
+        static void Uninstall(bool quiet)
+        {
+            if (!quiet && MessageBox.Show("Uninstall Focus Timer?", "Focus Timer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            bool removeData = !quiet && MessageBox.Show(
+                "Also delete your settings, task queue and history?\n\n" + Settings.Dir, "Focus Timer",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            QuitRunning(8000);
+            Installer.Uninstall(removeData);
+            if (!quiet) MessageBox.Show("Focus Timer has been uninstalled.", "Focus Timer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Installer.ScheduleFolderRemoval();
         }
     }
 
@@ -115,15 +188,15 @@ namespace FocusTimer
             catch { }
         }
 
-        public static void PlayChime()
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize, dwTime; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+        // Seconds since the last keyboard or mouse input anywhere in the session.
+        public static double IdleSeconds()
         {
-            try
-            {
-                string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Media\Alarm01.wav");
-                if (File.Exists(f)) PlaySound(f, IntPtr.Zero, 0x20000 | 0x0001 | 0x0002); // FILENAME | ASYNC | NODEFAULT
-                else SystemSounds.Exclamation.Play();
-            }
-            catch { }
+            var i = new LASTINPUTINFO { cbSize = 8 };
+            if (!GetLastInputInfo(ref i)) return 0;
+            return unchecked((uint)Environment.TickCount - i.dwTime) / 1000.0;
         }
     }
 

@@ -13,6 +13,18 @@ namespace FocusTimer
         // ---- timer + behaviour
         public int FocusMinutes = 15, BreakMinutes = 5;
         public bool AutoStartOnLaunch = false, AutoStartNext = false, PlaySound = true, AlwaysOnTop = true, Celebrate = true;
+        public string Presets = "15/5, 25/5, 50/10";   // focus/break pairs, keys 1-9
+        public int LongBreakMinutes = 15, LongBreakEvery = 4; // every Nth focus session; 0 = off
+
+        // ---- alerts
+        public int SoundChoice = 0;    // Sounds.Names
+        public string SoundFile = "";  // custom .wav
+        public bool HeadsUp = false;   // quiet cue a minute before the end
+        public int NudgeMinutes = 0;   // pulse the play button after this long idle; 0 = off
+
+        // ---- app
+        public bool CheckUpdates = false, InstallPrompted = false;
+        public long LastUpdateCheck = 0;
 
         // ---- appearance (expanded timer)
         public int Theme = 0;          // Pal.ThemeNames
@@ -33,7 +45,7 @@ namespace FocusTimer
 
         // ---- state
         public bool Compact = false, Docked = false, TrayHinted = false;
-        public int X = int.MinValue, Y = int.MinValue, DockY = int.MinValue, DoneToday = 0;
+        public int X = int.MinValue, Y = int.MinValue, DockY = int.MinValue, DoneToday = 0, CycleCount = 0;
         public string Task = "", DoneDate = "";
 
         // ---- session in progress, saved on exit so a restart picks up where it left off
@@ -55,6 +67,9 @@ namespace FocusTimer
             FocusMinutes = o.FocusMinutes; BreakMinutes = o.BreakMinutes;
             AutoStartOnLaunch = o.AutoStartOnLaunch; AutoStartNext = o.AutoStartNext;
             PlaySound = o.PlaySound; AlwaysOnTop = o.AlwaysOnTop; Celebrate = o.Celebrate;
+            Presets = o.Presets; LongBreakMinutes = o.LongBreakMinutes; LongBreakEvery = o.LongBreakEvery;
+            SoundChoice = o.SoundChoice; SoundFile = o.SoundFile; HeadsUp = o.HeadsUp; NudgeMinutes = o.NudgeMinutes;
+            CheckUpdates = o.CheckUpdates;
             Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; UiScale = o.UiScale;
             TimeFont = o.TimeFont; Progress = o.Progress; Corners = o.Corners; Opacity = o.Opacity;
             ShowTask = o.ShowTask; ShowReset = o.ShowReset; ShowDone = o.ShowDone; ShowSeconds = o.ShowSeconds; DimIdle = o.DimIdle;
@@ -83,6 +98,18 @@ namespace FocusTimer
             s.PlaySound = Bool(d, "PlaySound", s.PlaySound);
             s.AlwaysOnTop = Bool(d, "AlwaysOnTop", s.AlwaysOnTop);
             s.Celebrate = Bool(d, "Celebrate", s.Celebrate);
+            s.Presets = Str(d, "Presets", s.Presets);
+            s.LongBreakMinutes = Int(d, "LongBreakMinutes", s.LongBreakMinutes, 1, 120);
+            s.LongBreakEvery = Int(d, "LongBreakEvery", s.LongBreakEvery, 0, 12);
+            s.SoundChoice = Int(d, "SoundChoice", s.SoundChoice, 0, Sounds.Names.Length - 1);
+            s.SoundFile = Str(d, "SoundFile", s.SoundFile);
+            s.HeadsUp = Bool(d, "HeadsUp", s.HeadsUp);
+            s.NudgeMinutes = Int(d, "NudgeMinutes", s.NudgeMinutes, 0, 120);
+            s.CheckUpdates = Bool(d, "CheckUpdates", s.CheckUpdates);
+            s.InstallPrompted = Bool(d, "InstallPrompted", s.InstallPrompted);
+            long luc;
+            s.LastUpdateCheck = long.TryParse(Str(d, "LastUpdateCheck", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out luc) && luc > 0 ? luc : 0;
+            s.CycleCount = Int(d, "CycleCount", 0, 0, 12);
 
             s.Theme = Int(d, "Theme", s.Theme, 0, Pal.ThemeNames.Length - 1);
             s.Accent = Int(d, "Accent", s.Accent, 0, Pal.CustomIndex);
@@ -112,7 +139,7 @@ namespace FocusTimer
             s.DoneToday = Int(d, "DoneToday", s.DoneToday, 0, int.MaxValue);
             s.DoneDate = Str(d, "DoneDate", s.DoneDate);
             s.Task = Str(d, "Task", s.Task);
-            s.SessMode = Int(d, "SessMode", 0, 0, 1);
+            s.SessMode = Int(d, "SessMode", 0, 0, 2);
             s.SessTotal = Int(d, "SessTotal", 0, 0, 600 * 60);
             s.SessLeft = Int(d, "SessLeft", 0, 0, 600 * 60);
             long end;
@@ -129,6 +156,14 @@ namespace FocusTimer
                 Put(sb, "FocusMinutes", FocusMinutes); Put(sb, "BreakMinutes", BreakMinutes);
                 Put(sb, "AutoStartOnLaunch", AutoStartOnLaunch); Put(sb, "AutoStartNext", AutoStartNext);
                 Put(sb, "PlaySound", PlaySound); Put(sb, "AlwaysOnTop", AlwaysOnTop); Put(sb, "Celebrate", Celebrate);
+                sb.AppendLine("Presets=" + (Presets ?? "").Replace("\r", " ").Replace("\n", " "));
+                Put(sb, "LongBreakMinutes", LongBreakMinutes); Put(sb, "LongBreakEvery", LongBreakEvery);
+                Put(sb, "SoundChoice", SoundChoice);
+                sb.AppendLine("SoundFile=" + (SoundFile ?? ""));
+                Put(sb, "HeadsUp", HeadsUp); Put(sb, "NudgeMinutes", NudgeMinutes);
+                Put(sb, "CheckUpdates", CheckUpdates); Put(sb, "InstallPrompted", InstallPrompted);
+                sb.AppendLine("LastUpdateCheck=" + LastUpdateCheck.ToString(CultureInfo.InvariantCulture));
+                Put(sb, "CycleCount", CycleCount);
                 Put(sb, "Theme", Theme); Put(sb, "Accent", Accent);
                 sb.AppendLine("CustomAccent=" + (CustomAccent & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture));
                 Put(sb, "UiScale", UiScale); Put(sb, "TimeFont", TimeFont); Put(sb, "Progress", Progress);
@@ -208,13 +243,13 @@ namespace FocusTimer
             }
         }
 
-        public static void SetStartup(bool on)
+        public static void SetStartup(bool on, string exe = null)
         {
             try
             {
                 using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    if (on) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+                    if (on) k.SetValue(RunName, "\"" + (exe ?? Application.ExecutablePath) + "\"");
                     else if (k.GetValue(RunName) != null) k.DeleteValue(RunName, false);
                 }
             }

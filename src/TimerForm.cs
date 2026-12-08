@@ -53,6 +53,16 @@ namespace FocusTimer
         int leaveTicks;
         DateTime peekUntil = DateTime.MinValue;
 
+        // history, task queue, long breaks, nudges, updates
+        readonly History history = History.Load();
+        readonly TaskQueue queue = TaskQueue.Load();
+        bool longBreak, headsUpDone, nudging, updateBalloon, updating;
+        DateTime idleSince = DateTime.UtcNow, lastNudge = DateTime.MinValue, pulseStart, streakDay;
+        readonly Timer nudgeTimer = new Timer(), pulseTimer = new Timer(), updateTimer = new Timer();
+        Rectangle pulseRect;
+        UpdateInfo pendingUpdate;
+        int streakCache = -1, streakCount = -1;
+
         public TimerForm()
         {
             S = Settings.Load();
@@ -99,6 +109,12 @@ namespace FocusTimer
             waveTimer.Tick += delegate { WaveStep(); };
             tick.Interval = 200;
             tick.Tick += delegate { OnTick(); };
+            nudgeTimer.Interval = 20000;
+            nudgeTimer.Tick += delegate { NudgeCheck(); };
+            pulseTimer.Interval = 40;
+            pulseTimer.Tick += delegate { PulseStep(); };
+            updateTimer.Interval = 60 * 60 * 1000;
+            updateTimer.Tick += delegate { MaybeCheckUpdates(); };
             flashTimer.Interval = 280;
             flashTimer.Tick += delegate
             {
@@ -114,7 +130,8 @@ namespace FocusTimer
 
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleVisible(); };
-            tray.BalloonTipClicked += delegate { ShowFront(); };
+            tray.BalloonTipClicked += delegate { if (updateBalloon) { updateBalloon = false; PromptUpdate(); } else ShowFront(); };
+            tray.BalloonTipClosed += delegate { updateBalloon = false; };
 
             tip.InitialDelay = 700;
             tip.ShowAlways = true;
@@ -125,6 +142,7 @@ namespace FocusTimer
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             UpdateTray(true);
             UpdatePoll();
+            UpdateNudge();
             tray.Visible = true;
         }
 
@@ -156,8 +174,15 @@ namespace FocusTimer
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            if (Settings.StartupEnabled) Settings.SetStartup(true); // keep the path fresh if the exe moved
+            // keep the launch-at-startup path fresh if the exe moved (but a portable copy never takes over an install)
+            if (Settings.StartupEnabled && (Installer.IsInstalledCopy || !Installer.IsInstalled)) Settings.SetStartup(true);
+            if (Installer.IsInstalledCopy) Installer.Register(Application.ExecutablePath); // keeps the version in Settings > Apps current
             if (resumeRunning || S.AutoStartOnLaunch) Start();
+            if (Program.JustUpdated) Balloon("Focus Timer updated", "You're on " + Updater.CurrentText + " now. Your session carried on.");
+            updateTimer.Start();
+            var first = new Timer { Interval = 30000 };
+            first.Tick += delegate { first.Stop(); first.Dispose(); MaybeCheckUpdates(); };
+            first.Start();
             var t = new Timer { Interval = 1500 };
             t.Tick += delegate { t.Stop(); t.Dispose(); Native.TrimMemory(); };
             t.Start();
@@ -166,6 +191,7 @@ namespace FocusTimer
         protected override void WndProc(ref Message m)
         {
             if (Program.WM_SHOWME != 0 && m.Msg == Program.WM_SHOWME) { ShowFront(); return; }
+            if (Program.WM_QUITAPP != 0 && m.Msg == Program.WM_QUITAPP) { ExitApp(); return; }
             base.WndProc(ref m);
         }
 
@@ -315,7 +341,8 @@ namespace FocusTimer
 
         TimeSpan Length(Mode m)
         {
-            return TimeSpan.FromMinutes(m == Mode.Focus ? S.FocusMinutes : Math.Max(1, S.BreakMinutes));
+            if (m == Mode.Focus) return TimeSpan.FromMinutes(S.FocusMinutes);
+            return TimeSpan.FromMinutes(longBreak ? S.LongBreakMinutes : Math.Max(1, S.BreakMinutes));
         }
 
         static string Format(TimeSpan t)
@@ -343,7 +370,7 @@ namespace FocusTimer
         void RestoreSession()
         {
             if (S.SessTotal <= 0) return;
-            Mode m = S.SessMode == 1 ? Mode.Break : Mode.Focus;
+            Mode m = S.SessMode >= 1 ? Mode.Break : Mode.Focus;
             TimeSpan t = TimeSpan.FromSeconds(S.SessTotal), left;
             if (S.SessEnd > 0)
             {
@@ -354,6 +381,7 @@ namespace FocusTimer
             if (left > TimeSpan.Zero)
             {
                 mode = m;
+                longBreak = S.SessMode == 2;
                 total = t;
                 remaining = left > t ? t : left;
             }
@@ -364,7 +392,7 @@ namespace FocusTimer
         {
             bool active = running || IsPaused;
             S.SessTotal = active ? (int)Math.Ceiling(total.TotalSeconds) : 0;
-            S.SessMode = mode == Mode.Break ? 1 : 0;
+            S.SessMode = mode == Mode.Break ? (longBreak ? 2 : 1) : 0;
             S.SessEnd = running ? endUtc.Ticks : 0;
             S.SessLeft = running ? 0 : (int)Math.Ceiling(remaining.TotalSeconds);
         }
@@ -375,6 +403,8 @@ namespace FocusTimer
             if (remaining <= TimeSpan.Zero) remaining = total;
             endUtc = DateTime.UtcNow + remaining;
             running = true;
+            headsUpDone = remaining.TotalSeconds <= 60;
+            StopPulse();
             tick.Start();
             Refresh2();
         }
@@ -385,6 +415,7 @@ namespace FocusTimer
             if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
             running = false;
             tick.Stop();
+            idleSince = DateTime.UtcNow;
             Refresh2();
         }
 
@@ -395,6 +426,8 @@ namespace FocusTimer
             running = false;
             tick.Stop();
             total = remaining = Length(mode);
+            headsUpDone = false;
+            idleSince = DateTime.UtcNow;
             Refresh2();
         }
 
@@ -403,6 +436,7 @@ namespace FocusTimer
             running = false;
             tick.Stop();
             mode = (mode == Mode.Focus && S.BreakMinutes > 0) ? Mode.Break : Mode.Focus;
+            longBreak = false;
             Reset();
         }
 
@@ -421,6 +455,11 @@ namespace FocusTimer
             if (!running) { tick.Stop(); return; }
             remaining = endUtc - DateTime.UtcNow;
             if (remaining <= TimeSpan.Zero) { remaining = TimeSpan.Zero; Complete(); return; }
+            if (S.HeadsUp && !headsUpDone && mode == Mode.Focus && total.TotalSeconds > 120 && remaining.TotalSeconds <= 60)
+            {
+                headsUpDone = true;
+                Sounds.PlayHeadsUp();
+            }
             int sec = (int)Math.Ceiling(remaining.TotalSeconds);
             if (sec != lastSec)
             {
@@ -435,36 +474,47 @@ namespace FocusTimer
             running = false;
             tick.Stop();
             Mode finished = mode;
+            bool wasLong = longBreak;
             if (finished == Mode.Focus)
             {
                 S.RollDate();
                 S.DoneToday++;
+                history.Add("focus", Math.Max(1, (int)Math.Round(total.TotalMinutes)), S.Task, DateTime.Now);
+                S.CycleCount++;
+                longBreak = S.LongBreakEvery > 0 && S.CycleCount >= S.LongBreakEvery;
+                if (longBreak) S.CycleCount = 0;
                 S.Save();
+                mode = (S.BreakMinutes > 0 || longBreak) ? Mode.Break : Mode.Focus;
             }
-            mode = (finished == Mode.Focus && S.BreakMinutes > 0) ? Mode.Break : Mode.Focus;
+            else mode = Mode.Focus;
+            if (mode == Mode.Focus) longBreak = false;
             total = remaining = Length(mode);
+            headsUpDone = false;
+            idleSince = DateTime.UtcNow;
 
-            if (S.PlaySound) Native.PlayChime();
+            if (S.PlaySound) Sounds.PlayEnd(S);
+            int breakMin = (int)Math.Round(total.TotalMinutes);
+            string breakText = "a " + breakMin + "-minute " + (longBreak ? "long break" : "break");
+            string next = queue.Next;
             string title, body;
             if (finished == Mode.Focus)
             {
-                title = "Focus session complete";
-                body = mode == Mode.Break
-                    ? "Nice work. Take a " + S.BreakMinutes + "-minute break."
-                    : "Nice work. Ready for the next one?";
+                title = longBreak ? "Focus cycle complete" : "Focus session complete";
+                body = mode == Mode.Break ? "Nice work. Take " + breakText + "." : "Nice work. Ready for the next one?";
+                if (next != null) body += " Task finished? Press ✓ for the next one: " + Short(next);
             }
             else
             {
-                title = "Break's over";
+                title = wasLong ? "Long break's over" : "Break's over";
                 body = string.IsNullOrEmpty(S.Task) ? "Pick one task and start the next session." : "Back to: " + S.Task;
             }
-            try { tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info); } catch { }
+            Balloon(title, body);
             if (S.Celebrate)
             {
                 bool focusDone = finished == Mode.Focus;
-                string ct = focusDone ? "Session complete!" : "Break's over!";
+                string ct = focusDone ? (longBreak ? "Cycle complete!" : "Session complete!") : "Break's over!";
                 string cs = focusDone
-                    ? (mode == Mode.Break ? "Great focus. Enjoy a " + S.BreakMinutes + "-minute break." : "Great focus. Ready for the next one?")
+                    ? (mode == Mode.Break ? "Great focus. Enjoy " + breakText + "." : "Great focus. Ready for the next one?")
                     : (string.IsNullOrEmpty(S.Task) ? "Pick one task and dive back in." : "Back to: " + S.Task);
                 try { Celebration.Play(Screen.FromControl(this), focusDone ? Pal.Accent(S.Accent) : Pal.Break, ct, cs, dpiK); } catch { }
             }
@@ -507,7 +557,7 @@ namespace FocusTimer
             {
                 S.TrayHinted = true;
                 S.Save();
-                try { tray.ShowBalloonTip(4000, "Still running", "Focus Timer lives in the tray. Click the icon to bring it back.", ToolTipIcon.None); } catch { }
+                Balloon("Still running", "Focus Timer lives in the tray. Click the icon to bring it back.");
             }
             Native.TrimMemory();
         }
@@ -598,7 +648,9 @@ namespace FocusTimer
                 bool idle = !running && remaining == total;
                 using (var d = new SettingsForm(S.Clone(),
                     draft => { S.CopyPrefsFrom(draft); ApplyStyle(); },  // live preview
-                    c => Celebration.Play(Screen.FromControl(this), c, "Session complete!", "This is what you'll see when time is up.", dpiK)))
+                    c => Celebration.Play(Screen.FromControl(this), c, "Session complete!", "This is what you'll see when time is up.", dpiK),
+                    () => CheckForUpdates(true),
+                    InstallFromMenu))
                 {
                     if (d.ShowDialog(Visible ? this : null) == DialogResult.OK)
                     {
@@ -613,10 +665,239 @@ namespace FocusTimer
                     else S.CopyPrefsFrom(backup); // Cancel undoes the preview
                 }
                 ApplyStyle();
+                UpdateNudge();
                 Refresh2();
             }
             finally { dialogOpen = false; }
             Native.TrimMemory();
+            MaybeCheckUpdates();
+        }
+
+        // ---------------------------------------------------------- presets + long breaks
+        List<Preset> Presets { get { return Preset.Parse(S.Presets, S.BreakMinutes); } }
+
+        void ApplyPreset(int index)
+        {
+            var list = Presets;
+            if (index < 0 || index >= list.Count) return;
+            var p = list[index];
+            bool was = running && mode == Mode.Focus;
+            S.FocusMinutes = p.Focus;
+            S.BreakMinutes = p.Break;
+            S.Save();
+            running = false;
+            tick.Stop();
+            mode = Mode.Focus;
+            longBreak = false;
+            total = remaining = Length(mode);
+            headsUpDone = false;
+            if (was) Start();
+            else { idleSince = DateTime.UtcNow; Refresh2(); }
+        }
+
+        // ---------------------------------------------------------- task queue + history
+        void CompleteTask()
+        {
+            CommitTask(true);
+            if (string.IsNullOrEmpty(S.Task) && queue.Next == null) return;
+            if (!string.IsNullOrEmpty(S.Task)) history.Add("task", 0, S.Task, DateTime.Now);
+            S.Task = queue.PopNext() ?? "";
+            queue.Save();
+            S.Save();
+            Refresh2();
+        }
+
+        void OpenTasks()
+        {
+            if (dialogOpen) return;
+            CommitTask(true);
+            dialogOpen = true;
+            try
+            {
+                using (var d = new TasksForm(S.Task, queue.Items, Pal.Accent(S.Accent)))
+                {
+                    if (d.ShowDialog(Visible ? this : null) == DialogResult.OK)
+                    {
+                        S.Task = d.CurrentTask;
+                        queue.Items.Clear();
+                        foreach (var t in d.Items) queue.Add(t);
+                        queue.Save();
+                        S.Save();
+                    }
+                }
+                Refresh2();
+            }
+            finally { dialogOpen = false; }
+            Native.TrimMemory();
+        }
+
+        void OpenHistory()
+        {
+            if (dialogOpen) return;
+            dialogOpen = true;
+            try { using (var d = new HistoryForm(history, Pal.Accent(S.Accent))) d.ShowDialog(Visible ? this : null); }
+            finally { dialogOpen = false; }
+            Native.TrimMemory();
+        }
+
+        int Streak
+        {
+            get
+            {
+                if (streakDay != DateTime.Today || streakCount != history.Entries.Count)
+                {
+                    streakDay = DateTime.Today;
+                    streakCount = history.Entries.Count;
+                    streakCache = history.CurrentStreak(DateTime.Today);
+                }
+                return streakCache;
+            }
+        }
+
+        // "3 done today", "3 today  ·  5-day streak", or null when there's nothing to show.
+        string DoneText()
+        {
+            int st = Streak;
+            var parts = new List<string>();
+            if (S.DoneToday > 0) parts.Add(S.DoneToday + (st >= 2 ? " today" : " done today"));
+            if (st >= 2) parts.Add(st + "-day streak");
+            return parts.Count == 0 ? null : string.Join("  ·  ", parts.ToArray());
+        }
+
+        // ---------------------------------------------------------- gentle nudges
+        void UpdateNudge()
+        {
+            bool on = S.NudgeMinutes > 0;
+            if (on && !nudgeTimer.Enabled) nudgeTimer.Start();
+            else if (!on && nudgeTimer.Enabled) nudgeTimer.Stop();
+            if (!on) StopPulse();
+        }
+
+        void NudgeCheck()
+        {
+            if (running || nudging || !Visible || dialogOpen || editing || (IsStrip && !peek)) return;
+            var now = DateTime.UtcNow;
+            double need = S.NudgeMinutes;
+            if (need <= 0 || (now - idleSince).TotalMinutes < need || (now - lastNudge).TotalMinutes < need) return;
+            if (Native.IdleSeconds() > 90) return; // you're away from the PC: nothing to nudge
+            lastNudge = now;
+            nudging = true;
+            pulseStart = now;
+            pulseTimer.Start();
+            Invalidate();
+        }
+
+        void PulseStep()
+        {
+            if (running || !Visible || (DateTime.UtcNow - pulseStart).TotalSeconds > 6.4) { StopPulse(); return; }
+            if (!pulseRect.IsEmpty) Invalidate(pulseRect); else Invalidate();
+        }
+
+        void StopPulse()
+        {
+            if (!nudging) return;
+            nudging = false;
+            pulseTimer.Stop();
+            Invalidate();
+        }
+
+        // ---------------------------------------------------------- updates + install
+        void Balloon(string title, string body)
+        {
+            updateBalloon = false;
+            try { tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info); } catch { }
+        }
+
+        void MaybeCheckUpdates()
+        {
+            if (!S.CheckUpdates || updating) return;
+            if ((DateTime.UtcNow - new DateTime(Math.Max(0, S.LastUpdateCheck), DateTimeKind.Utc)).TotalHours < 24) return;
+            CheckForUpdates(false);
+        }
+
+        void CheckForUpdates(bool manual)
+        {
+            if (updating) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                UpdateInfo u = null; string err = null;
+                try { u = Updater.Fetch(Updater.LatestApi); } catch (Exception ex) { err = ex.Message; }
+                try { BeginInvoke((Action)(() => OnUpdateChecked(u, err, manual))); } catch { }
+            });
+        }
+
+        void OnUpdateChecked(UpdateInfo u, string err, bool manual)
+        {
+            if (err == null) { S.LastUpdateCheck = DateTime.UtcNow.Ticks; S.Save(); }
+            if (Updater.IsNewer(u))
+            {
+                pendingUpdate = u;
+                if (manual) PromptUpdate();
+                else
+                {
+                    try { tray.ShowBalloonTip(8000, "Update available", "Focus Timer " + u.Tag + " is ready. Click here to install it.", ToolTipIcon.Info); } catch { }
+                    updateBalloon = true;
+                }
+            }
+            else if (manual)
+                MessageBox.Show(err != null ? "Couldn't check for updates:\n" + err : "You're on the latest version (" + Updater.CurrentText + ").",
+                    "Focus Timer", MessageBoxButtons.OK, err != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
+        void PromptUpdate()
+        {
+            var u = pendingUpdate;
+            if (u == null || updating) return;
+            var r = MessageBox.Show("Install Focus Timer " + u.Tag + " now?\n\nThe timer restarts and keeps your current session.\n\nWhat's new: " + u.PageUrl,
+                "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r == DialogResult.Yes) ApplyUpdate(u);
+        }
+
+        void ApplyUpdate(UpdateInfo u)
+        {
+            updating = true;
+            tray.Text = "Focus Timer - downloading " + u.Tag + "...";
+            string exe = Application.ExecutablePath;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err;
+                try { err = Updater.Apply(u, exe); } catch (Exception ex) { err = ex.Message; }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        updating = false;
+                        if (err == null) RestartInto(exe, "--updated");
+                        else { UpdateTray(true); MessageBox.Show(err, "Focus Timer update", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        // Starts exe once this process has exited (it waits on our pid), then exits
+        // gracefully so the running session is saved and picked up by the new process.
+        void RestartInto(string exe, string extra)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(exe, "--wait " + System.Diagnostics.Process.GetCurrentProcess().Id + (extra != null ? " " + extra : ""));
+            }
+            catch (Exception ex) { MessageBox.Show("Couldn't restart Focus Timer: " + ex.Message, "Focus Timer"); return; }
+            ExitApp();
+        }
+
+        void InstallFromMenu()
+        {
+            if (Installer.IsInstalledCopy) return;
+            var r = MessageBox.Show("Install Focus Timer for your Windows account?\n\nIt copies the app to " + Installer.Dir +
+                ", adds a Start menu entry and an uninstall entry in Settings > Apps, then restarts from there. Your session carries over.",
+                "Install Focus Timer", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (r != DialogResult.OK) return;
+            try { Installer.Install(Settings.StartupEnabled); }
+            catch (Exception ex) { MessageBox.Show("Couldn't install: " + ex.Message, "Focus Timer"); return; }
+            S.InstallPrompted = true;
+            RestartInto(Installer.ExePath, null);
         }
 
         // ---------------------------------------------------------- edge dock
@@ -869,16 +1150,28 @@ namespace FocusTimer
         {
             while (menu.Items.Count > 0) menu.Items[0].Dispose();
 
+            if (pendingUpdate != null && Updater.IsNewer(pendingUpdate))
+            {
+                MenuItem("Update to " + pendingUpdate.Tag + "...", null, PromptUpdate).Font = new Font(menu.Font, FontStyle.Bold);
+                menu.Items.Add(new ToolStripSeparator());
+            }
             MenuItem(running ? "Pause" : (IsPaused ? "Resume" : "Start"), "Space", Toggle);
             MenuItem("Reset", "R", Reset);
             if (mode == Mode.Break || S.BreakMinutes > 0)
                 MenuItem(mode == Mode.Focus ? "Skip to break" : "Skip to focus", "N", Skip);
             menu.Items.Add(new ToolStripSeparator());
 
+            var presets = Presets;
+            for (int i = 0; i < presets.Count; i++)
+            {
+                int pi = i;
+                var it = MenuItem(presets[i].Label, (i + 1).ToString(CultureInfo.InvariantCulture), () => ApplyPreset(pi));
+                it.Checked = presets[i].Focus == S.FocusMinutes && presets[i].Break == S.BreakMinutes;
+            }
             var len = new ToolStripMenuItem(mode == Mode.Focus ? "Focus length" : "Break length");
             int cur = (int)Math.Round(total.TotalMinutes);
-            int[] presets = mode == Mode.Focus ? new[] { 5, 10, 15, 20, 25, 30, 45, 60, 90 } : new[] { 1, 3, 5, 10, 15, 20 };
-            foreach (int p in presets)
+            int[] lengths = mode == Mode.Focus ? new[] { 5, 10, 15, 20, 25, 30, 45, 60, 90 } : new[] { 1, 3, 5, 10, 15, 20 };
+            foreach (int p in lengths)
             {
                 int pp = p;
                 var it = new ToolStripMenuItem(p + " min");
@@ -892,6 +1185,13 @@ namespace FocusTimer
             len.DropDownItems.Add(custom);
             len.DropDown.Renderer = menu.Renderer;
             menu.Items.Add(len);
+            menu.Items.Add(new ToolStripSeparator());
+
+            if (!string.IsNullOrEmpty(S.Task) || queue.Next != null)
+                MenuItem(queue.Next != null ? "Task done, next: " + Short(queue.Next) : "Mark task done", "C", CompleteTask);
+            MenuItem("Task queue..." + (queue.Items.Count > 0 ? "  (" + queue.Items.Count + " waiting)" : ""), "Q", OpenTasks);
+            MenuItem("History && streaks...", "H", OpenHistory);
+            menu.Items.Add(new ToolStripSeparator());
 
             var theme = new ToolStripMenuItem("Theme");
             for (int i = 0; i < Pal.ThemeNames.Length; i++)
@@ -904,16 +1204,17 @@ namespace FocusTimer
             }
             theme.DropDown.Renderer = menu.Renderer;
             menu.Items.Add(theme);
-            menu.Items.Add(new ToolStripSeparator());
-
             MenuItem(docked ? "Expand from edge" : "Dock to " + SideName + " edge", "D", ToggleDock);
             MenuItem("Mini mode", "M", ToggleCompact).Checked = compact && !docked;
             MenuItem("Always on top", null, ToggleTopMost).Checked = S.AlwaysOnTop;
             MenuItem("Settings...", null, OpenSettings);
+            if (!Installer.IsInstalledCopy) MenuItem("Install Focus Timer...", null, InstallFromMenu);
             menu.Items.Add(new ToolStripSeparator());
             MenuItem(Visible ? "Hide to tray" : "Show timer", Visible ? "Esc" : null, ToggleVisible);
             MenuItem("Exit", null, ExitApp);
         }
+
+        static string Short(string s) { return s.Length > 32 ? s.Substring(0, 30) + "..." : s; }
 
         ToolStripMenuItem MenuItem(string text, string keys, Action act)
         {
@@ -946,7 +1247,7 @@ namespace FocusTimer
 
         void StatusLabel(out string label, out Color color)
         {
-            label = mode == Mode.Focus ? "FOCUS" : "BREAK";
+            label = mode == Mode.Focus ? "FOCUS" : (longBreak ? "LONG BREAK" : "BREAK");
             color = running ? ModeColor : Pal.Muted;
             if (IsPaused) { label = "PAUSED"; color = Pal.Paused; }
         }
@@ -1073,9 +1374,15 @@ namespace FocusTimer
                 sf.LineAlignment = StringAlignment.Center;
                 using (var b = new SolidBrush(lc)) g.DrawString(label, fLabel, b, lx, rowY + 0.5f * k, sf);
                 float lw = g.MeasureString(label, fLabel, PointF.Empty, sf).Width;
-                if (S.ShowDone && S.DoneToday > 0)
+                string info = S.ShowDone ? DoneText() : null;
+                if (info != null)
+                {
+                    float ix0 = lx + lw + 7 * k, avail = W - 10 * k - 4 * 26 * k - 4 * k - ix0;
+                    sf.Trimming = StringTrimming.EllipsisCharacter;
+                    sf.FormatFlags |= StringFormatFlags.NoWrap;
                     using (var b = new SolidBrush(Pal.Dim))
-                        g.DrawString("·  " + S.DoneToday + " done today", fSmall, b, lx + lw + 7 * k, rowY + 0.5f * k, sf);
+                        g.DrawString("·  " + info, fSmall, b, new RectangleF(ix0, rowY - 8 * k, Math.Max(0, avail), 17 * k), sf);
+                }
             }
 
             // ---- small icon buttons (top right)
@@ -1092,6 +1399,25 @@ namespace FocusTimer
                 taskRect = Rectangle.Round(tr);
                 AddZone("task", taskRect);
                 if (editing || hover == "task") Gfx.FillRound(g, tr, 7 * k, Pal.Surface);
+                bool showDone = !editing && (!string.IsNullOrEmpty(S.Task) || queue.Items.Count > 0);
+                float doneD = 22 * k, textW = tr.Width - 16 * k;
+                if (showDone)
+                {
+                    var dr = new RectangleF(tr.Right - 3 * k - doneD, tr.Y + (tr.Height - doneD) / 2, doneD, doneD);
+                    textW -= doneD + 6 * k;
+                    if (queue.Items.Count > 0)
+                    {
+                        string qn = "+" + queue.Items.Count;
+                        using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+                        using (var b = new SolidBrush(Pal.Dim))
+                            g.DrawString(qn, fSmall, b, new RectangleF(dr.X - 34 * k, dr.Y, 31 * k, dr.Height), sf);
+                        textW -= 30 * k;
+                    }
+                    AddZone("taskdone", Rectangle.Round(dr));
+                    bool hot = hover == "taskdone";
+                    if (hot) Gfx.FillRound(g, dr, 6 * k, Pal.SurfaceHover);
+                    Gfx.Glyph(g, "\uE73E", fIcon, hot ? ModeColor : Pal.Dim, dr);
+                }
                 if (!editing)
                 {
                     bool empty = string.IsNullOrEmpty(S.Task);
@@ -1101,8 +1427,8 @@ namespace FocusTimer
                         sf.LineAlignment = StringAlignment.Center;
                         sf.Trimming = StringTrimming.EllipsisCharacter;
                         sf.FormatFlags |= StringFormatFlags.NoWrap;
-                        g.DrawString(empty ? "What's the one thing you're doing?" : S.Task,
-                            empty ? fTaskHint : fTask, b, new RectangleF(pad, tr.Y, tr.Width - 16 * k, tr.Height), sf);
+                        g.DrawString(empty ? (queue.Next != null ? "Press ✓ to start: " + queue.Next : "What's the one thing you're doing?") : S.Task,
+                            empty ? fTaskHint : fTask, b, new RectangleF(pad, tr.Y, Math.Max(0, textW), tr.Height), sf);
                     }
                 }
             }
@@ -1249,6 +1575,14 @@ namespace FocusTimer
         {
             var r = new RectangleF(x, y, d, d);
             AddZone(id, Rectangle.Round(r));
+            if (nudging && id == "play")
+            {
+                float t = (float)(((DateTime.UtcNow - pulseStart).TotalSeconds % 1.6) / 1.6);
+                float grow = (2 + 10 * t) * k;
+                using (var p = new Pen(Color.FromArgb((int)(170 * (1 - t)), mc), 2.5f * k))
+                    g.DrawEllipse(p, RectangleF.Inflate(r, grow, grow));
+                pulseRect = Rectangle.Round(RectangleF.Inflate(r, 16 * k, 16 * k));
+            }
             bool hot = hover == id, pressed = hot && mouseDown && downZone == id;
             Color fill, fg;
             if (primary)
@@ -1278,7 +1612,7 @@ namespace FocusTimer
 
         static bool IsButton(string z)
         {
-            return z == "play" || z == "reset" || z == "close" || z == "settings" || z == "compact" || z == "dock" || z == "expand";
+            return z == "play" || z == "reset" || z == "close" || z == "settings" || z == "compact" || z == "dock" || z == "expand" || z == "taskdone";
         }
 
         string TipFor(string z)
@@ -1293,6 +1627,7 @@ namespace FocusTimer
                 case "dock": return "Dock to the " + SideName + " edge (D)";
                 case "expand": return "Expand (D)";
                 case "task": return "Click to set your one task (T)";
+                case "taskdone": return queue.Next != null ? "Done - next: " + Short(queue.Next) + " (C)" : "Mark this task done (C)";
                 case "strip": return "Hover to peek - double-click to expand";
                 case "time":
                     if (docked) return "Drag to move along the edge - double-click to expand";
@@ -1400,6 +1735,7 @@ namespace FocusTimer
                 case "dock": DockToEdge(); break;
                 case "expand": Undock(); break;
                 case "task": BeginEditTask(); break;
+                case "taskdone": CompleteTask(); break;
                 case "time": if (!running && !compact && !docked) AskMinutes(); break;
             }
         }
@@ -1424,9 +1760,16 @@ namespace FocusTimer
                 case Keys.M: ToggleCompact(); break;
                 case Keys.D: ToggleDock(); break;
                 case Keys.T: BeginEditTask(); break;
+                case Keys.C: CompleteTask(); break;
+                case Keys.Q: OpenTasks(); break;
+                case Keys.H: OpenHistory(); break;
                 case Keys.Escape: HideToTray(); break;
                 case Keys.Up: if (!running) SetMinutes((int)Math.Round(total.TotalMinutes) + 1, false); break;
                 case Keys.Down: if (!running) SetMinutes((int)Math.Round(total.TotalMinutes) - 1, false); break;
+                default:
+                    if (e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D9) ApplyPreset(e.KeyCode - Keys.D1);
+                    else if (e.KeyCode >= Keys.NumPad1 && e.KeyCode <= Keys.NumPad9) ApplyPreset(e.KeyCode - Keys.NumPad1);
+                    break;
             }
         }
 

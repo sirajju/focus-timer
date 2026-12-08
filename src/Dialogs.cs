@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 
 namespace FocusTimer
@@ -101,7 +102,7 @@ namespace FocusTimer
         }
     }
 
-    // Settings with three tabs. Every change is previewed live on the timer;
+    // Settings in five tabs. Every change is previewed live on the timer;
     // the caller keeps a backup and restores it if the dialog is cancelled.
     class SettingsForm : DarkDialog
     {
@@ -109,19 +110,27 @@ namespace FocusTimer
         public readonly Settings Draft;
         readonly Action<Settings> preview;
         readonly Action<Color> celebratePreview;
+        readonly Action checkNow, install;
         readonly Segmented tabs;
-        readonly Panel[] pages = new Panel[3];
+        readonly Panel[] pages = new Panel[5];
         readonly List<Toggle> toggles = new List<Toggle>();
         readonly List<Segmented> segs = new List<Segmented>();
         readonly List<Swatch> swatches = new List<Swatch>();
+        readonly List<Label> links = new List<Label>();
         readonly Button save;
         bool loading = true;
         int accent;
 
         // Timer tab
-        Stepper focus, brk;
-        Toggle tLaunch, tNext, tStartup, tSound, tCelebrate, tTop;
-        Label previewLink;
+        Stepper focus, brk, longBrk, longEvery;
+        TextBox presets;
+        Toggle tLaunch, tNext, tStartup, tTop;
+        // Alerts tab
+        Toggle tSound, tHeadsUp, tCelebrate;
+        Segmented sSound, sNudge;
+        Label soundFileLbl;
+        string soundFile;
+        static readonly int[] NudgeValues = { 0, 5, 10, 20 };
         // Appearance tab
         Segmented sTheme, sScale, sFont, sProgress, sCorners;
         // Stored progress values (0 bar, 1 ring, 2 hidden, 3 wave) vs. the order shown in the picker.
@@ -132,17 +141,23 @@ namespace FocusTimer
         // Collapsed tab
         Toggle tMiniTask, tDockPlay;
         Segmented sDockSide, sDockStyle;
+        // About tab
+        Toggle tUpdates;
 
-        public SettingsForm(Settings draft, Action<Settings> livePreview, Action<Color> celebratePreview)
+        public SettingsForm(Settings draft, Action<Settings> livePreview, Action<Color> celebratePreview,
+                            Action checkNow = null, Action install = null)
         {
             Draft = draft;
             preview = livePreview;
             this.celebratePreview = celebratePreview;
+            this.checkNow = checkNow;
+            this.install = install;
             accent = draft.Accent;
+            soundFile = draft.SoundFile;
             SuspendLayout();
             Text = "Focus Timer Settings";
 
-            tabs = new Segmented(new[] { "Timer", "Appearance", "Collapsed" }, 0) { Location = new Point(20, 16), Size = new Size(W - 40, 34) };
+            tabs = new Segmented(new[] { "Timer", "Alerts", "Appearance", "Collapsed", "About" }, 0) { Location = new Point(20, 16), Size = new Size(W - 40, 34) };
             tabs.Changed += delegate { for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == tabs.Index; };
             Controls.Add(tabs);
             segs.Add(tabs);
@@ -154,7 +169,7 @@ namespace FocusTimer
                 pages[i] = new Panel { Location = new Point(0, top), BackColor = Ui.Bg, Visible = i == 0 };
                 Controls.Add(pages[i]);
                 Host = pages[i];
-                int h = i == 0 ? BuildTimerPage() : i == 1 ? BuildLookPage() : BuildCollapsedPage();
+                int h = i == 0 ? BuildTimerPage() : i == 1 ? BuildAlertsPage() : i == 2 ? BuildLookPage() : i == 3 ? BuildCollapsedPage() : BuildAboutPage();
                 pageH = Math.Max(pageH, h);
             }
             foreach (var p in pages) p.Size = new Size(W, pageH);
@@ -183,23 +198,54 @@ namespace FocusTimer
         int BuildTimerPage()
         {
             int y = 4;
-            Section("TIMER", ref y);
+            Section("LENGTHS", ref y);
             focus = StepRow("Focus length", "minutes per session", Draft.FocusMinutes, 1, 600, ref y);
-            brk = StepRow("Break length", "minutes  ·  0 turns breaks off", Draft.BreakMinutes, 0, 120, ref y);
-            y += 6;
+            brk = StepRow("Break length", "minutes  ·  0 turns short breaks off", Draft.BreakMinutes, 0, 120, ref y);
+            longBrk = StepRow("Long break length", "minutes", Draft.LongBreakMinutes, 1, 120, ref y);
+            longEvery = StepRow("Long break every", "focus sessions  ·  0 turns long breaks off", Draft.LongBreakEvery, 0, 12, ref y);
+            y += 2;
+            Section("PRESETS", ref y);
+            presets = TextRow("Presets", "focus/break minutes  ·  keys 1-9", Draft.Presets, ref y);
+            y += 2;
             Section("BEHAVIOUR", ref y);
             tLaunch = ToggleRow("Start counting as soon as the app opens", Draft.AutoStartOnLaunch, ref y);
             tNext = ToggleRow("Auto-start the next session (focus ↔ break)", Draft.AutoStartNext, ref y);
             tStartup = ToggleRow("Launch when Windows starts", Settings.StartupEnabled, ref y);
-            tSound = ToggleRow("Play a chime when time is up", Draft.PlaySound, ref y);
-            tCelebrate = ToggleRow("Celebration animation when time is up", Draft.Celebrate, ref y);
-            previewLink = Lbl("Preview", W - 20 - 38 - 64, y - 32, Pal.Accent(accent), 9f, false);
-            previewLink.Cursor = Cursors.Hand;
-            previewLink.Click += delegate { if (celebratePreview != null) celebratePreview(Pal.Accent(accent)); };
             tTop = ToggleRow("Float on top of every window", Draft.AlwaysOnTop, ref y);
-            y += 6;
-            Lbl("Shortcuts:  Space start/pause  ·  R reset  ·  N skip  ·  M mini  ·  D dock  ·  T task", 20, y, Ui.Dim, 8f, false);
+            y += 4;
+            Lbl("Keys:  Space start/pause  ·  R reset  ·  N skip  ·  M mini  ·  D dock  ·  T task", 20, y, Ui.Dim, 8f, false);
+            y += 18;
+            Lbl("C task done  ·  Q task queue  ·  H history  ·  1-9 presets  ·  ↑/↓ ±1 minute", 20, y, Ui.Dim, 8f, false);
             return y + 24;
+        }
+
+        int BuildAlertsPage()
+        {
+            int y = 4;
+            Section("WHEN TIME IS UP", ref y);
+            tSound = ToggleRow("Play a sound", Draft.PlaySound, ref y);
+            sSound = SegRow("Sound", Sounds.Names, Draft.SoundChoice, ref y);
+            sSound.Changed += delegate { if (!loading && sSound.Index == Sounds.CustomIndex && !File.Exists(soundFile ?? "")) PickSound(); UpdateSoundFile(); };
+            soundFileLbl = Lbl("", 20, y + 7, Ui.Dim, 8f, false);
+            soundFileLbl.AutoSize = false;
+            soundFileLbl.Size = new Size(W - 40 - 200, 18);
+            soundFileLbl.AutoEllipsis = true;
+            var choose = Btn("Choose .wav...", false, Pal.Accent(accent), W - 20 - 76 - 8 - 112, y, 112);
+            choose.Click += delegate { PickSound(); };
+            var test = Btn("Test", false, Pal.Accent(accent), W - 20 - 76, y, 76);
+            test.Click += delegate { Sounds.Play(Sounds.PathFor(sSound.Index, soundFile)); };
+            UpdateSoundFile();
+            y += 44;
+            tHeadsUp = ToggleRow("Quiet heads-up sound 1 minute before the end", Draft.HeadsUp, ref y);
+            tCelebrate = ToggleRow("Celebration animation", Draft.Celebrate, ref y);
+            Link("Preview", W - 20 - 38 - 64, y - 32, () => { if (celebratePreview != null) celebratePreview(Pal.Accent(accent)); });
+            y += 6;
+            Section("GENTLE NUDGES", ref y);
+            int ni = Array.IndexOf(NudgeValues, Draft.NudgeMinutes);
+            sNudge = SegRow("When idle for", new[] { "Off", "5 min", "10 min", "20 min" }, ni < 0 ? 0 : ni, ref y);
+            Lbl("If the timer sits idle that long while you're at the PC, the play", 20, y - 2, Ui.Dim, 8f, false);
+            Lbl("button pulses softly for a few seconds. Nothing pops up.", 20, y + 16, Ui.Dim, 8f, false);
+            return y + 44;
         }
 
         int BuildLookPage()
@@ -250,7 +296,7 @@ namespace FocusTimer
             Section("SHOW", ref y);
             tShowTask = ToggleRow("Task line", Draft.ShowTask, ref y);
             tShowReset = ToggleRow("Reset button", Draft.ShowReset, ref y);
-            tShowDone = ToggleRow("Sessions done today", Draft.ShowDone, ref y);
+            tShowDone = ToggleRow("Sessions done today and your streak", Draft.ShowDone, ref y);
             tShowSeconds = ToggleRow("Seconds (off shows whole minutes: calmer)", Draft.ShowSeconds, ref y);
             tDim = ToggleRow("Fade the timer when the mouse is away", Draft.DimIdle, ref y);
             return y;
@@ -279,11 +325,60 @@ namespace FocusTimer
             return y + 24;
         }
 
+        int BuildAboutPage()
+        {
+            int y = 4;
+            Lbl("Focus Timer", 20, y, Ui.Text, 13f, true);
+            y += 30;
+            bool installed = Installer.IsInstalledCopy;
+            Lbl(Updater.CurrentText + "  ·  " + (installed ? "installed for this Windows account" : "portable copy (not installed)"), 20, y, Ui.Muted, 9f, false);
+            y += 30;
+            if (!installed && install != null)
+            {
+                var b = Btn("Install for this account...", false, Pal.Accent(accent), 20, y, 190);
+                b.Click += delegate { install(); };
+                Lbl("Start menu entry + uninstall in Settings > Apps", 220, y + 8, Ui.Dim, 8f, false);
+                y += 46;
+            }
+            y += 4;
+            Section("UPDATES", ref y);
+            tUpdates = ToggleRow("Check for updates automatically", Draft.CheckUpdates, ref y);
+            Lbl("Once a day it asks github.com for the latest release; you choose", 20, y - 4, Ui.Dim, 8f, false);
+            Lbl("whether to install it. Nothing about you or your tasks is sent.", 20, y + 12, Ui.Dim, 8f, false);
+            y += 38;
+            var check = Btn("Check now", false, Pal.Accent(accent), 20, y, 110);
+            check.Click += delegate { if (checkNow != null) checkNow(); };
+            y += 46;
+            Section("LINKS", ref y);
+            Link("Project page", 20, y, () => Open(Updater.ProjectUrl));
+            Link("Release notes", 130, y, () => Open(Updater.ProjectUrl + "/releases"));
+            Link("Privacy & code signing", 240, y, () => Open(Updater.ProjectUrl + "/blob/main/CODE_SIGNING_POLICY.md"));
+            y += 26;
+            Link("Open data folder", 20, y, () => Open(Settings.Dir));
+            Lbl("settings, task queue and history live there", 130, y, Ui.Dim, 8f, false);
+            return y + 30;
+        }
+
+        static void Open(string target)
+        {
+            try { System.Diagnostics.Process.Start(target); } catch { }
+        }
+
         // ---------------------------------------------------------- row helpers
         void Section(string title, ref int y)
         {
             Lbl(title, 18, y, Ui.Dim, 7.5f, true);
             y += 24;
+        }
+
+        Label Link(string text, int x, int y, Action click)
+        {
+            var l = Lbl(text, x, y, Pal.Accent(accent), 9f, false);
+            l.UseMnemonic = false;
+            l.Cursor = Cursors.Hand;
+            l.Click += delegate { click(); };
+            links.Add(l);
+            return l;
         }
 
         Stepper StepRow(string title, string hint, int value, int min, int max, ref int y)
@@ -294,6 +389,23 @@ namespace FocusTimer
             Host.Controls.Add(st);
             y += 48;
             return st;
+        }
+
+        TextBox TextRow(string title, string hint, string value, ref int y)
+        {
+            Lbl(title, 20, y, Ui.Text, 9.5f, false);
+            Lbl(hint, 20, y + 20, Ui.Dim, 8f, false);
+            var host = new Panel { Location = new Point(W - 20 - 180, y + 2), Size = new Size(180, 30), BackColor = Ui.Surface };
+            var tb = new TextBox
+            {
+                BorderStyle = BorderStyle.None, BackColor = Ui.Surface, ForeColor = Ui.Text,
+                Location = new Point(10, 7), Width = 160, Text = value, MaxLength = 80,
+            };
+            tb.TextChanged += delegate { Changed(); };
+            host.Controls.Add(tb);
+            Host.Controls.Add(host);
+            y += 48;
+            return tb;
         }
 
         Toggle ToggleRow(string title, bool on, ref int y)
@@ -321,6 +433,29 @@ namespace FocusTimer
         }
 
         // ---------------------------------------------------------- behaviour
+        void PickSound()
+        {
+            using (var fd = new OpenFileDialog { Filter = "Sounds (*.wav)|*.wav", Title = "Choose a sound" })
+            {
+                try { if (!string.IsNullOrEmpty(soundFile)) fd.InitialDirectory = Path.GetDirectoryName(soundFile); } catch { }
+                if (fd.ShowDialog(this) == DialogResult.OK)
+                {
+                    soundFile = fd.FileName;
+                    if (sSound.Index != Sounds.CustomIndex) sSound.Index = Sounds.CustomIndex;
+                }
+                else if (!File.Exists(soundFile ?? "") && sSound.Index == Sounds.CustomIndex) sSound.Index = 0;
+            }
+            UpdateSoundFile();
+            Changed();
+        }
+
+        void UpdateSoundFile()
+        {
+            if (soundFileLbl == null) return;
+            soundFileLbl.Text = sSound.Index == Sounds.CustomIndex && !string.IsNullOrEmpty(soundFile)
+                ? Path.GetFileName(soundFile) : "Built-in Windows sound";
+        }
+
         void PickCustom()
         {
             using (var cd = new ColorDialog { FullOpen = true, AnyColor = true, Color = Color.FromArgb(255, Color.FromArgb(Draft.CustomAccent)) })
@@ -341,8 +476,8 @@ namespace FocusTimer
             for (int j = 0; j < swatches.Count; j++) { swatches[j].Selected = j == i; swatches[j].Invalidate(); }
             foreach (var t in toggles) { t.Accent = c; t.Invalidate(); }
             foreach (var s in segs) { s.Accent = c; s.Invalidate(); }
+            foreach (var l in links) l.ForeColor = c;
             StyleBtn(save, true, c);
-            if (previewLink != null) previewLink.ForeColor = c;
         }
 
         void Changed()
@@ -356,11 +491,19 @@ namespace FocusTimer
         {
             Draft.FocusMinutes = focus.Value;
             Draft.BreakMinutes = brk.Value;
+            Draft.LongBreakMinutes = longBrk.Value;
+            Draft.LongBreakEvery = longEvery.Value;
+            Draft.Presets = Preset.Format(Preset.Parse(presets.Text, brk.Value));
             Draft.AutoStartOnLaunch = tLaunch.Checked;
             Draft.AutoStartNext = tNext.Checked;
-            Draft.PlaySound = tSound.Checked;
-            Draft.Celebrate = tCelebrate.Checked;
             Draft.AlwaysOnTop = tTop.Checked;
+
+            Draft.PlaySound = tSound.Checked;
+            Draft.SoundChoice = sSound.Index;
+            Draft.SoundFile = soundFile ?? "";
+            Draft.HeadsUp = tHeadsUp.Checked;
+            Draft.Celebrate = tCelebrate.Checked;
+            Draft.NudgeMinutes = NudgeValues[sNudge.Index];
 
             Draft.Theme = sTheme.Index;
             Draft.Accent = accent;
@@ -379,6 +522,8 @@ namespace FocusTimer
             Draft.DockSide = sDockSide.Index;
             Draft.DockStyle = sDockStyle.Index;
             Draft.DockShowPlay = tDockPlay.Checked;
+
+            Draft.CheckUpdates = tUpdates.Checked;
         }
     }
 }

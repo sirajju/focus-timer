@@ -3,16 +3,17 @@
 [![Latest release](https://img.shields.io/github/v/release/sirajju/focus-timer?label=download)](https://github.com/sirajju/focus-timer/releases/latest)
 [![Release build](https://github.com/sirajju/focus-timer/actions/workflows/release.yml/badge.svg)](https://github.com/sirajju/focus-timer/actions/workflows/release.yml)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
-![Size](https://img.shields.io/badge/exe-~130%20KB-informational)
+![Size](https://img.shields.io/badge/exe-~180%20KB-informational)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A tiny floating countdown that keeps you on **one task at a time**.
-It's a single ~130 KB `.exe` with nothing to install, and it idles at only a few MB of RAM.
+It's a single ~180 KB `.exe` that installs itself in a click (or runs portable), and it idles at only a few MB of RAM.
 
 ![Focus Timer styles: full timer with wave, ring and bar progress; mini pill; docked edge tabs](docs/screenshot.png)
 
 ## Download
-Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. There's no installer; it needs only the .NET Framework 4.x that ships with Windows 10/11.
+Grab `FocusTimer.exe` from the [latest release](https://github.com/sirajju/focus-timer/releases/latest) and run it. It needs only the .NET Framework 4.x that ships with Windows 10/11.
+On first run it offers to **install** itself for your Windows account (no admin rights): it goes to `%LOCALAPPDATA%\Programs\FocusTimer`, with a Start menu entry and an uninstall entry in *Settings > Apps*. Choose *Just run it* to keep it portable; you can install later from the right-click menu or *Settings > About*.
 Windows SmartScreen may warn the first time because the exe isn't code-signed yet: click *More info → Run anyway*.
 
 **Smart App Control (Windows 11):** when it's on, Windows blocks unsigned apps outright, with no *Run anyway* option. Code signing through SignPath is being set up (see the [Code signing policy](CODE_SIGNING_POLICY.md)). Until a signed release is out, PCs with Smart App Control on can't run the exe. You could turn Smart App Control off (Windows Security → App & browser control → Smart App Control settings), but on some Windows versions it can't be turned back on without resetting Windows.
@@ -25,15 +26,20 @@ Each release also lists SHA-256 checksums.
 - **Move it:** drag from anywhere. It stays on top of every window and remembers where you left it.
 - **Dock to the edge:** the dock button in the header, `D`, or right-click → *Dock to … edge*. The timer slides into a slim tab on the right (or left) edge of the screen showing the time, progress and play/pause. Drag the tab up or down to move it. Click the chevron (or double-click, or `D`) to slide it back out to where it was. It stays docked across restarts. Pick the **Slim strip** style to shrink it to a thin progress line that slides out when you hover it.
 - **Mini mode:** the ⤡ button, `M`, or double-click an empty area. Double-click again to expand it.
+- **Presets:** right-click and pick one, or press `1`-`9`. Each preset is a focus/break pair, `15/5, 25/5, 50/10` by default; edit the list in *Settings > Timer*. Every 4th focus session earns a **long break** (15 minutes); both numbers are adjustable, and 0 turns long breaks off.
+- **Task queue:** press `Q` (or right-click → *Task queue*) to line up what comes next. When a task is finished, click the **✓** on the task line (or press `C`): it's logged as done and the next task moves up. The `+2` next to it shows how many are waiting.
+- **History & streaks:** press `H` for today's and this week's focus time, your current and best streak, a 14-day chart, your top tasks and recently finished ones. The header shows today's count and your streak (e.g. *3 today · 5-day streak*).
 - **×** hides it to the tray (the tray icon is a live progress ring). Right-click the tray icon → *Exit* to quit.
 
 When time is up you get:
-- a **chime** (Windows "Alarm01" sound)
+- a **sound**: Alarm, Chimes, Tada, Ring, or any `.wav` of your own (*Settings > Alerts*), plus an optional quiet heads-up a minute before the end
 - a **Windows notification**
 - the timer window **flashing** and jumping to the front
 - a **celebration**: a shaded, pseudo-3D sprout character pops up from the bottom-centre of the screen (clear of Windows notifications), bounces, waves and throws flipping confetti with a speech bubble. Click it to dismiss it. It runs for about 7 seconds, then its window is destroyed, so idle RAM is unaffected.
 
-Then it moves to a break (and back to focus afterwards). The chime and the celebration can each be turned off in Settings, which also has a **Preview** link for the celebration.
+Then it moves to a break (and back to focus afterwards). The sound and the celebration can each be turned off in Settings, which also has a **Test** button for sounds and a **Preview** link for the celebration.
+
+**Gentle nudges** (off by default, *Settings > Alerts*): if the timer has sat idle for 5, 10 or 20 minutes while you're at the PC, the play button pulses softly for a few seconds. Nothing pops up, and it stays quiet while you're away.
 
 | Key | Action |
 |---|---|
@@ -43,13 +49,18 @@ Then it moves to a break (and back to focus afterwards). The chime and the celeb
 | M | Mini mode |
 | D | Dock to edge / expand |
 | T | Edit task |
+| C | Mark task done, move to the next |
+| Q | Task queue |
+| H | History & streaks |
+| 1-9 | Presets |
 | ↑ / ↓ | ±1 minute (when not running) |
 | Esc | Hide to tray |
 
 ## Settings (gear icon)
 Every change previews live on the timer. **Cancel** undoes it.
 
-- **Timer:** focus and break length (set break to 0 to turn breaks off), start counting when the app opens, auto-start the next session, launch with Windows, chime, celebration animation (with a **Preview** link), always on top.
+- **Timer:** focus, break and long-break length, how often long breaks come, your presets, start counting when the app opens, auto-start the next session, launch with Windows, always on top.
+- **Alerts:** the sound (built-in or your own `.wav`, with **Test**), the heads-up sound, the celebration (with **Preview**), gentle nudges.
 - **Appearance:**
   - **Theme:** Dark, Midnight (OLED black), Slate or Light.
   - **Accent:** 8 accent colours, or pick any colour with **+**.
@@ -66,16 +77,24 @@ Every change previews live on the timer. **Cancel** undoes it.
   - Tab or Slim strip dock style.
   - Show or hide play/pause on the tab.
 
+- **About:** version, install, automatic update checks (with **Check now**), links.
+
 Right-click → *Theme* switches themes quickly.
 
-Settings are stored in `%APPDATA%\FocusTimer\settings.ini`. *Launch with Windows* uses the per-user
+Settings, the task queue (`tasks.txt`) and history (`history.tsv`) are stored in `%APPDATA%\FocusTimer`. *Launch with Windows* uses the per-user
 `HKCU\...\Run` key, so it needs no admin rights.
 
+## Updates
+With *Check for updates automatically* on (you're asked when installing; it's in *Settings > About*), Focus Timer asks GitHub once a day for the latest release. When there's a newer one, a notification offers to install it. It downloads the new `FocusTimer.exe`, checks it against the release's SHA-256 checksum (and, once releases are signed, that it's signed by the same publisher), swaps it in and restarts, keeping your current session. *Check now* in *Settings > About* does the same on demand.
+
 ## Uninstall
-There's no installer. In Settings, turn off *Launch when Windows starts*, then right-click the tray icon → *Exit*. Delete `FocusTimer.exe` and the `%APPDATA%\FocusTimer` folder.
+- **Installed:** *Settings > Apps > Focus Timer > Uninstall* (or run `FocusTimer.exe --uninstall`). It asks whether to keep your settings, task queue and history.
+- **Portable:** in Settings, turn off *Launch when Windows starts*, right-click the tray icon → *Exit*, then delete `FocusTimer.exe` and the `%APPDATA%\FocusTimer` folder.
+
+`FocusTimer.exe --quit` asks a running timer to exit (your session is saved).
 
 ## Privacy
-Focus Timer makes no network connections. Settings stay on your PC in `%APPDATA%\FocusTimer`.
+Focus Timer's only network use is the optional update check (to `api.github.com`) and downloading an update you've accepted (from `github.com`). Nothing about you, your tasks or your history is sent. Turn update checks off and it makes no network connections at all. Everything else stays on your PC in `%APPDATA%\FocusTimer`.
 
 ## Rebuild
 Run `build.cmd`. It uses the C# compiler built into Windows (.NET Framework 4.x), so there's nothing to install.
