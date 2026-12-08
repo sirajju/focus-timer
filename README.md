@@ -77,7 +77,7 @@ Every change previews live on the timer. **Cancel** undoes it.
   - Tab or Slim strip dock style.
   - Show or hide play/pause on the tab.
 
-- **About:** version, install, automatic update checks (with **Check now**), links.
+- **About:** version, install, automatic updates (with **Check now**), links.
 
 Right-click → *Theme* switches themes quickly.
 
@@ -85,7 +85,7 @@ Settings, the task queue (`tasks.txt`) and history (`history.tsv`) are stored in
 `HKCU\...\Run` key, so it needs no admin rights.
 
 ## Updates
-With *Check for updates automatically* on (you're asked when installing; it's in *Settings > About*), Focus Timer asks GitHub once a day for the latest release. When there's a newer one, a notification offers to install it. It downloads the new `FocusTimer.exe`, checks it against the release's SHA-256 checksum (and, once releases are signed, that it's signed by the same publisher), swaps it in and restarts, keeping your current session. *Check now* in *Settings > About* does the same on demand.
+With *Install updates automatically* on (you're asked when installing; it's in *Settings > About*), Focus Timer asks GitHub for the latest release shortly after it starts and then every 3 hours. When there's a newer one, it downloads the new `FocusTimer.exe` in the background and checks it against the release's SHA-256 checksum (and, once releases are signed, that it's signed by the same publisher). It installs it at a quiet moment: when the timer isn't counting, no Focus Timer window is open and the mouse isn't on it (if you never stop the timer, it updates after 3 hours anyway). It restarts in a second, keeps your current session, and a notification says what version you're on. *Check now* in *Settings > About* installs a newer version straight away.
 
 ## Uninstall
 - **Installed:** *Settings > Apps > Focus Timer > Uninstall* (or run `FocusTimer.exe --uninstall`). It asks whether to keep your settings, task queue and history.
@@ -94,7 +94,7 @@ With *Check for updates automatically* on (you're asked when installing; it's in
 `FocusTimer.exe --quit` asks a running timer to exit (your session is saved).
 
 ## Privacy
-Focus Timer's only network use is the optional update check (to `api.github.com`) and downloading an update you've accepted (from `github.com`). Nothing about you, your tasks or your history is sent. Turn update checks off and it makes no network connections at all. Everything else stays on your PC in `%APPDATA%\FocusTimer`.
+Focus Timer's only network use is the optional automatic update (asking `api.github.com` for the latest release, and downloading it from `github.com`). Nothing about you, your tasks or your history is sent. Turn update checks off and it makes no network connections at all. Everything else stays on your PC in `%APPDATA%\FocusTimer`.
 
 ## Rebuild
 Run `build.cmd`. It uses the C# compiler built into Windows (.NET Framework 4.x), so there's nothing to install.

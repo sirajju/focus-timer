@@ -56,11 +56,15 @@ namespace FocusTimer
         // history, task queue, long breaks, nudges, updates
         readonly History history = History.Load();
         readonly TaskQueue queue = TaskQueue.Load();
-        bool longBreak, headsUpDone, nudging, updateBalloon, updating;
+        bool longBreak, headsUpDone, nudging, updating;
         DateTime idleSince = DateTime.UtcNow, lastNudge = DateTime.MinValue, pulseStart, streakDay;
         readonly Timer nudgeTimer = new Timer(), pulseTimer = new Timer(), updateTimer = new Timer();
         Rectangle pulseRect;
-        UpdateInfo pendingUpdate;
+        UpdateInfo staged;            // downloaded + verified, waiting for a quiet moment to restart into
+        bool stagedNow;               // the user asked (Check now / menu): install as soon as no window is open
+        DateTime stagedAt, lastComplete;
+        string failedTag;             // a release that failed to download/verify: don't retry it until restart
+        const int CheckEveryHours = 3, ForceAfterHours = 3;
         int streakCache = -1, streakCount = -1;
 
         public TimerForm()
@@ -113,8 +117,8 @@ namespace FocusTimer
             nudgeTimer.Tick += delegate { NudgeCheck(); };
             pulseTimer.Interval = 40;
             pulseTimer.Tick += delegate { PulseStep(); };
-            updateTimer.Interval = 60 * 60 * 1000;
-            updateTimer.Tick += delegate { MaybeCheckUpdates(); };
+            updateTimer.Interval = 60 * 1000;
+            updateTimer.Tick += delegate { if (staged != null) TryApplyStaged(); else MaybeCheckUpdates(); };
             flashTimer.Interval = 280;
             flashTimer.Tick += delegate
             {
@@ -130,8 +134,7 @@ namespace FocusTimer
 
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleVisible(); };
-            tray.BalloonTipClicked += delegate { if (updateBalloon) { updateBalloon = false; PromptUpdate(); } else ShowFront(); };
-            tray.BalloonTipClosed += delegate { updateBalloon = false; };
+            tray.BalloonTipClicked += delegate { ShowFront(); };
 
             tip.InitialDelay = 700;
             tip.ShowAlways = true;
@@ -478,6 +481,7 @@ namespace FocusTimer
 
         void Complete()
         {
+            lastComplete = DateTime.UtcNow;
             running = false;
             tick.Stop();
             Mode finished = mode;
@@ -677,7 +681,7 @@ namespace FocusTimer
             }
             finally { dialogOpen = false; }
             Native.TrimMemory();
-            MaybeCheckUpdates();
+            if (staged != null) TryApplyStaged(); else MaybeCheckUpdates();
         }
 
         // ---------------------------------------------------------- presets + long breaks
@@ -811,20 +815,20 @@ namespace FocusTimer
         // ---------------------------------------------------------- updates + install
         void Balloon(string title, string body)
         {
-            updateBalloon = false;
             try { tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info); } catch { }
         }
 
         void MaybeCheckUpdates()
         {
-            if (!S.CheckUpdates || updating) return;
-            if ((DateTime.UtcNow - new DateTime(Math.Max(0, S.LastUpdateCheck), DateTimeKind.Utc)).TotalHours < 24) return;
+            if (!S.CheckUpdates || updating || staged != null) return;
+            if ((DateTime.UtcNow - new DateTime(Math.Max(0, S.LastUpdateCheck), DateTimeKind.Utc)).TotalHours < CheckEveryHours) return;
             CheckForUpdates(false);
         }
 
         void CheckForUpdates(bool manual)
         {
             if (updating) return;
+            if (staged != null) { if (manual) { stagedNow = true; TryApplyStaged(); } return; }
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 UpdateInfo u = null; string err = null;
@@ -836,31 +840,15 @@ namespace FocusTimer
         void OnUpdateChecked(UpdateInfo u, string err, bool manual)
         {
             if (err == null) { S.LastUpdateCheck = DateTime.UtcNow.Ticks; S.Save(); }
-            if (Updater.IsNewer(u))
-            {
-                pendingUpdate = u;
-                if (manual) PromptUpdate();
-                else
-                {
-                    try { tray.ShowBalloonTip(8000, "Update available", "Focus Timer " + u.Tag + " is ready. Click here to install it.", ToolTipIcon.Info); } catch { }
-                    updateBalloon = true;
-                }
-            }
+            if (Updater.IsNewer(u) && (manual || u.Tag != failedTag))
+                StageUpdate(u, manual);
             else if (manual)
                 MessageBox.Show(err != null ? "Couldn't check for updates:\n" + err : "You're on the latest version (" + Updater.CurrentText + ").",
                     "Focus Timer", MessageBoxButtons.OK, err != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
-        void PromptUpdate()
-        {
-            var u = pendingUpdate;
-            if (u == null || updating) return;
-            var r = MessageBox.Show("Install Focus Timer " + u.Tag + " now?\n\nThe timer restarts and keeps your current session.\n\nWhat's new: " + u.PageUrl,
-                "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (r == DialogResult.Yes) ApplyUpdate(u);
-        }
-
-        void ApplyUpdate(UpdateInfo u)
+        // Downloads and verifies in the background; the swap waits for a quiet moment (TryApplyStaged).
+        void StageUpdate(UpdateInfo u, bool manual)
         {
             updating = true;
             tray.Text = "Focus Timer - downloading " + u.Tag + "...";
@@ -868,19 +856,60 @@ namespace FocusTimer
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 string err;
-                try { err = Updater.Apply(u, exe); } catch (Exception ex) { err = ex.Message; }
+                try { err = Updater.Stage(u, exe); } catch (Exception ex) { err = ex.Message; }
                 try
                 {
                     BeginInvoke((Action)(() =>
                     {
                         updating = false;
-                        if (err == null) RestartInto(exe, "--updated");
-                        else { UpdateTray(true); MessageBox.Show(err, "Focus Timer update", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                        UpdateTray(true);
+                        if (err != null)
+                        {
+                            failedTag = u.Tag;
+                            if (manual) MessageBox.Show(err, "Focus Timer update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                        staged = u;
+                        stagedAt = DateTime.UtcNow;
+                        stagedNow = manual;
+                        TryApplyStaged();
                     }));
                 }
                 catch { }
             });
         }
+
+        // A good moment to restart into the update: no window of ours open, no celebration or
+        // end-of-session sound playing, the mouse isn't on the timer, and the timer isn't counting
+        // (or it has waited ForceAfterHours, for people who never stop it, with time to spare).
+        bool ReadyToApply()
+        {
+            if (staged == null || updating || dialogOpen) return false;
+            foreach (Form f in Application.OpenForms) if (f != this && f.Visible) return false;
+            if ((DateTime.UtcNow - lastComplete).TotalSeconds < 20) return false;
+            if (stagedNow) return true;
+            if (Visible && Bounds.Contains(Cursor.Position)) return false;
+            if (!running) return true;
+            return (DateTime.UtcNow - stagedAt).TotalHours >= ForceAfterHours && remaining.TotalSeconds > 90;
+        }
+
+        void TryApplyStaged()
+        {
+            if (!ReadyToApply()) return;
+            var u = staged;
+            staged = null;
+            string exe = Application.ExecutablePath;
+            string err = Updater.Swap(exe);
+            if (err != null)
+            {
+                failedTag = u.Tag;
+                if (stagedNow) MessageBox.Show(err, "Focus Timer update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            RestartInto(exe, "--updated");
+        }
+
+        void InstallStagedNow() { stagedNow = true; TryApplyStaged(); }
 
         // Starts exe once this process has exited (it waits on our pid), then exits
         // gracefully so the running session is saved and picked up by the new process.
@@ -1157,9 +1186,9 @@ namespace FocusTimer
         {
             while (menu.Items.Count > 0) menu.Items[0].Dispose();
 
-            if (pendingUpdate != null && Updater.IsNewer(pendingUpdate))
+            if (staged != null)
             {
-                MenuItem("Update to " + pendingUpdate.Tag + "...", null, PromptUpdate).Font = new Font(menu.Font, FontStyle.Bold);
+                MenuItem("Restart to update to " + staged.Tag, null, InstallStagedNow).Font = new Font(menu.Font, FontStyle.Bold);
                 menu.Items.Add(new ToolStripSeparator());
             }
             MenuItem(running ? "Pause" : (IsPaused ? "Resume" : "Start"), "Space", Toggle);

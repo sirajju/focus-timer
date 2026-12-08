@@ -198,13 +198,21 @@ namespace FocusTimer
 
         public static bool IsNewer(UpdateInfo u) { return u != null && u.Version > Current; }
 
-        // Downloads, verifies and swaps in the new exe next to targetExe. The running exe is
-        // renamed (Windows allows that) and cleaned up on the next start. Returns null on
+        // Downloads, verifies and swaps in the new exe next to targetExe. Returns null on
         // success, or a message saying why nothing was changed.
         public static string Apply(UpdateInfo u, string targetExe)
         {
-            string dir = Path.GetDirectoryName(targetExe);
-            string tmp = Path.Combine(dir, "FocusTimer.new.exe"), old = Path.Combine(dir, "FocusTimer.old.exe");
+            return Stage(u, targetExe) ?? Swap(targetExe);
+        }
+
+        public static string StagedPath(string targetExe) { return Path.Combine(Path.GetDirectoryName(targetExe), "FocusTimer.new.exe"); }
+
+        // Downloads the update and checks it (SHA-256 against the release's SHA256SUMS.txt, and the
+        // same publisher if this copy is signed), leaving it next to targetExe as FocusTimer.new.exe.
+        // Returns null when it's ready to swap in, or why it isn't (and nothing is left behind).
+        public static string Stage(UpdateInfo u, string targetExe)
+        {
+            string tmp = StagedPath(targetExe);
             byte[] exe; string sums;
             try
             {
@@ -236,17 +244,33 @@ namespace FocusTimer
                 else if (cur.Valid && !(nu.Valid && nu.Subject == cur.Subject))
                     why = "The update isn't signed by the same publisher as this copy, so it wasn't installed.";
                 if (why != null) { TryDelete(tmp); return why; }
-
-                TryDelete(old);
-                File.Move(targetExe, old);
-                try { File.Move(tmp, targetExe); }
-                catch { File.Move(old, targetExe); throw; }
                 return null;
             }
             catch (UnauthorizedAccessException)
             {
                 TryDelete(tmp);
-                return "Windows didn't allow replacing " + targetExe + ". Install Focus Timer (Settings > App) or download the new version yourself.";
+                return "Windows didn't allow writing to " + Path.GetDirectoryName(targetExe) + ". Install Focus Timer (Settings > About) or download the new version yourself.";
+            }
+            catch (Exception ex)
+            {
+                TryDelete(tmp);
+                return "The update couldn't be downloaded: " + ex.Message;
+            }
+        }
+
+        // Puts a staged update in place. The running exe is renamed (Windows allows that) and
+        // removed on the next start. Returns null on success, or why nothing changed.
+        public static string Swap(string targetExe)
+        {
+            string tmp = StagedPath(targetExe), old = Path.Combine(Path.GetDirectoryName(targetExe), "FocusTimer.old.exe");
+            if (!File.Exists(tmp)) return "The downloaded update is missing.";
+            try
+            {
+                TryDelete(old);
+                File.Move(targetExe, old);
+                try { File.Move(tmp, targetExe); }
+                catch { File.Move(old, targetExe); throw; }
+                return null;
             }
             catch (Exception ex)
             {

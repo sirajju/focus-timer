@@ -27,9 +27,9 @@ namespace FocusTimer
 
             int y = 104;
             Startup = Row("Launch when Windows starts", true, ref y, W, acc);
-            Updates = Row("Check for updates automatically", true, ref y, W, acc);
-            Lbl("Once a day it asks github.com for the latest release. Nothing", 20, y - 6, Ui.Dim, 8f, false);
-            Lbl("about you or your tasks is sent. You can change this in Settings.", 20, y + 10, Ui.Dim, 8f, false);
+            Updates = Row("Install updates automatically", true, ref y, W, acc);
+            Lbl("Checks github.com every few hours; installs when the timer is idle.", 20, y - 6, Ui.Dim, 8f, false);
+            Lbl("Nothing about you or your tasks is sent. Change it in Settings.", 20, y + 10, Ui.Dim, 8f, false);
             y += 42;
 
             var run = Btn("Just run it", false, acc, W - 20 - 110 - 8 - 110, y, 110);

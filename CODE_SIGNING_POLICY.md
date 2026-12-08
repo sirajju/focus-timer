@@ -19,7 +19,7 @@ Only `FocusTimer.exe`, built by the Release workflow from a version tag (`vX.Y.Z
 ## Privacy policy
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-The only network use is the optional update check. It is offered as a checkbox when you install, and can be turned on or off any time in *Settings > About*. When it's on, Focus Timer asks `api.github.com` once a day for the latest release of this repository. If you accept an update, it downloads the new `FocusTimer.exe` and its checksum file from `github.com`. These requests carry nothing about you, your tasks or your history (GitHub sees an ordinary web request from your IP address). With update checks off, Focus Timer makes no network connections.
+The only network use is the optional automatic update. It is offered as a checkbox when you install, and can be turned on or off any time in *Settings > About*. When it's on, Focus Timer asks `api.github.com` every 3 hours for the latest release of this repository. When there's a newer one, it downloads the new `FocusTimer.exe` and its checksum file from `github.com`, verifies the checksum (and the publisher, once releases are signed), and installs it when the timer is idle. These requests carry nothing about you, your tasks or your history (GitHub sees an ordinary web request from your IP address). With automatic updates off, Focus Timer makes no network connections.
 
 Settings, the task queue and history are stored locally in `%APPDATA%\FocusTimer`.
 

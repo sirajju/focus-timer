@@ -363,9 +363,9 @@ namespace FocusTimer
             }
             y += 4;
             Section("UPDATES", ref y);
-            tUpdates = ToggleRow("Check for updates automatically", Draft.CheckUpdates, ref y);
-            Lbl("Once a day it asks github.com for the latest release; you choose", 20, y - 4, Ui.Dim, 8f, false);
-            Lbl("whether to install it. Nothing about you or your tasks is sent.", 20, y + 12, Ui.Dim, 8f, false);
+            tUpdates = ToggleRow("Install updates automatically", Draft.CheckUpdates, ref y);
+            Lbl("Checks github.com every few hours and installs new versions when", 20, y - 4, Ui.Dim, 8f, false);
+            Lbl("the timer is idle. Nothing about you or your tasks is sent.", 20, y + 12, Ui.Dim, 8f, false);
             y += 38;
             var check = Btn("Check now", false, Pal.Accent(accent), 20, y, 110);
             check.Click += delegate { if (checkNow != null) checkNow(); };
