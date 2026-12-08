@@ -333,7 +333,7 @@ namespace FocusTimer
         }
 
         // ---------------------------------------------------------- state helpers
-        Color ModeColor { get { return mode == Mode.Break ? Pal.Break : Pal.Accent(S.Accent); } }
+        Color ModeColor { get { return mode == Mode.Break ? Pal.BreakColor(S.BreakColor) : Pal.Accent(S.Accent); } }
         Color ProgressColor { get { return IsPaused ? Pal.Paused : ModeColor; } }
         bool IsPaused { get { return !running && remaining > TimeSpan.Zero && remaining < total; } }
         float Elapsed
@@ -523,7 +523,7 @@ namespace FocusTimer
                 string cs = focusDone
                     ? (mode == Mode.Break ? "Great focus. Enjoy " + breakText + "." : "Great focus. Ready for the next one?")
                     : (string.IsNullOrEmpty(S.Task) ? "Pick one task and dive back in." : "Back to: " + S.Task);
-                try { Celebration.Play(Screen.FromControl(this), focusDone ? Pal.Accent(S.Accent) : Pal.Break, ct, cs, dpiK); } catch { }
+                try { Celebration.Play(Screen.FromControl(this), focusDone ? Pal.Accent(S.Accent) : Pal.BreakColor(S.BreakColor), ct, cs, dpiK); } catch { }
             }
 
             ShowFront();

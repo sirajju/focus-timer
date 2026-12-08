@@ -116,6 +116,8 @@ namespace FocusTimer
         readonly List<Toggle> toggles = new List<Toggle>();
         readonly List<Segmented> segs = new List<Segmented>();
         readonly List<Swatch> swatches = new List<Swatch>();
+        readonly List<Swatch> breakSwatches = new List<Swatch>();   // [0] mint, then accents, then custom
+        int breakColor;
         readonly List<Label> links = new List<Label>();
         readonly Button save;
         bool loading = true;
@@ -162,6 +164,7 @@ namespace FocusTimer
             this.checkNow = checkNow;
             this.install = install;
             accent = draft.Accent;
+            breakColor = draft.BreakColor;
             SuspendLayout();
             Text = "Focus Timer Settings";
 
@@ -270,6 +273,25 @@ namespace FocusTimer
                 swatches.Add(sw);
                 Host.Controls.Add(sw);
             }
+            y += 38;
+
+            // Break colour: mint (default), any accent, or the custom colour.
+            Lbl("Break", 20, y + 5, Ui.Text, 9f, false);
+            int bcount = count + 1;
+            int bx = W - 20 - (bcount * step - (step - size));
+            for (int i = 0; i < bcount; i++)
+            {
+                int val = i - 1;   // -1 mint
+                var sw = new Swatch(val < 0 ? Pal.Break : val == Pal.CustomIndex ? Color.FromArgb(255, Color.FromArgb(Draft.CustomAccent)) : Pal.Accents[val])
+                {
+                    Location = new Point(bx + i * step, y + 2),
+                    Size = new Size(size, size),
+                };
+                sw.Click += delegate { SetBreakColor(val); Changed(); };
+                breakSwatches.Add(sw);
+                Host.Controls.Add(sw);
+            }
+            SetBreakColor(breakColor);
             y += 38;
 
             y += 4;
@@ -483,9 +505,16 @@ namespace FocusTimer
                 Draft.CustomAccent = cd.Color.ToArgb() & 0xFFFFFF;
                 Pal.CustomAccent = Color.FromArgb(255, cd.Color);
                 swatches[Pal.CustomIndex].Color = Pal.CustomAccent;
+                breakSwatches[Pal.CustomIndex + 1].Color = Pal.CustomAccent;
                 SetAccent(Pal.CustomIndex);
                 Changed();
             }
+        }
+
+        void SetBreakColor(int v)
+        {
+            breakColor = v;
+            for (int j = 0; j < breakSwatches.Count; j++) { breakSwatches[j].Selected = j == v + 1; breakSwatches[j].Invalidate(); }
         }
 
         void SetAccent(int i)
@@ -530,6 +559,7 @@ namespace FocusTimer
 
             Draft.Theme = sTheme.Index;
             Draft.Accent = accent;
+            Draft.BreakColor = breakColor;
             Draft.UiScale = sScale.Index;
             Draft.TimeFont = sFont.Index;
             Draft.Progress = ShownToProgress[sProgress.Index];

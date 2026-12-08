@@ -63,6 +63,9 @@ namespace FocusTimer
             Text = text; Muted = muted; Dim = dim; Track = track;
         }
 
+        // Break colour setting: -1 = the theme's mint, otherwise an accent index (incl. custom).
+        public static Color BreakColor(int i) { return i < 0 ? Break : Accent(i); }
+
         public static Color Accent(int i)
         {
             if (i == CustomIndex) return CustomAccent;
