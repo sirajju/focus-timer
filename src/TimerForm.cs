@@ -90,6 +90,7 @@ namespace FocusTimer
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpiK = g.DpiX / 96f;
             Pal.CustomAccent = Color.FromArgb(255, Color.FromArgb(S.CustomAccent));
             Pal.ApplyTheme(S.Theme);
+            Pal.ApplyBackground(S.BgColor);
             k = dpiK * Scales[S.UiScale];
 
             FormBorderStyle = FormBorderStyle.None;
@@ -283,12 +284,13 @@ namespace FocusTimer
         {
             Pal.CustomAccent = Color.FromArgb(255, Color.FromArgb(S.CustomAccent));
             Pal.ApplyTheme(S.Theme);
+            Pal.ApplyBackground(S.BgColor);
             k = dpiK * Scales[S.UiScale];
             BuildFonts();
             BackColor = Pal.Bg;
             taskBox.BackColor = Pal.Surface;
             taskBox.ForeColor = Pal.Text;
-            TopMost = S.AlwaysOnTop;
+            if (TopMost != S.AlwaysOnTop) TopMost = S.AlwaysOnTop; // re-setting it activates the window
             if (!IsStrip) peek = false;
             ApplyCorners();
             if (docked) Bounds = DockedBounds(Screen.FromRectangle(Bounds), DockPos);
@@ -1217,7 +1219,7 @@ namespace FocusTimer
 
         void UpdateOpacity(bool instant)
         {
-            if (instant) { fadeTimer.Stop(); Opacity = TargetOpacity; }
+            if (instant) { fadeTimer.Stop(); if (Math.Abs(Opacity - TargetOpacity) > 0.001) Opacity = TargetOpacity; }
             else fadeTimer.Start();
         }
 

@@ -57,6 +57,31 @@ namespace FocusTimer
 
         static Color C(int r, int g, int b) { return Color.FromArgb(r, g, b); }
 
+        // Each theme's own background, for the "theme default" swatch.
+        public static readonly int[] ThemeBgs = { 0x17171D, 0x000000, 0x1B212D, 0xF8F8FB };
+
+        // Curated backgrounds offered next to "theme default" (any other colour via +).
+        public static readonly int[] BgPresets = { 0x16203A, 0x15261F, 0x2A1830, 0x2A211C, 0xF4EFE6, 0xE6EEF7 };
+
+        // A custom background (RGB, or -1 to keep the theme's). Surfaces, borders and the track are
+        // derived from it, and text switches between light and dark so it always stays readable.
+        public static void ApplyBackground(int rgb)
+        {
+            if (rgb < 0) return;
+            var bg = Color.FromArgb(255, Color.FromArgb(rgb & 0xFFFFFF));
+            bool light = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0 > 0.55;
+            var ink = light ? C(0, 0, 0) : C(255, 255, 255);
+            var text = light ? C(26, 26, 34) : C(238, 238, 244);
+            Set(bg, Mix(bg, ink, 0.07f), Mix(bg, ink, 0.13f), Mix(bg, ink, 0.17f),
+                text, Mix(text, bg, 0.38f), Mix(text, bg, 0.58f), Mix(bg, ink, 0.11f));
+            if (light != IsLight)
+            {
+                Break = light ? C(16, 170, 110) : C(52, 211, 153);
+                Paused = light ? C(217, 119, 6) : C(251, 191, 36);
+            }
+            IsLight = light;
+        }
+
         static void Set(Color bg, Color surface, Color hover, Color border, Color text, Color muted, Color dim, Color track)
         {
             Bg = bg; Surface = surface; SurfaceHover = hover; Border = border;

@@ -176,6 +176,7 @@ namespace FocusTimer
             this.install = install;
             accent = draft.Accent;
             breakColor = draft.BreakColor;
+            bgColor = draft.BgColor;
             ambTest.Tick += delegate { ambTest.Stop(); Ambient.Set(null, 0); if (preview != null) preview(Draft); };
             SuspendLayout();
             Text = "Focus Timer Settings";
@@ -369,6 +370,35 @@ namespace FocusTimer
                 Host.Controls.Add(sw);
             }
             SetBreakColor(breakColor);
+            y += 38;
+
+            // Background: the theme's own, a few curated ones, or any colour (+).
+            Lbl("Background", 20, y + 5, Ui.Text, 9f, false);
+            int gcount = Pal.BgPresets.Length + 2;
+            int gx = W - 20 - (gcount * step - (step - size));
+            for (int i = 0; i < gcount; i++)
+            {
+                int gi = i;
+                bool themeSw = i == 0, customSw = i == gcount - 1;
+                var sw = new Swatch(themeSw ? Color.FromArgb(255, Color.FromArgb(Pal.ThemeBgs[Draft.Theme]))
+                                   : customSw ? CustomBgSwatchColor() : Color.FromArgb(255, Color.FromArgb(Pal.BgPresets[i - 1])))
+                {
+                    Location = new Point(gx + i * step, y + 2),
+                    Size = new Size(size, size),
+                    Plus = customSw,
+                    Outline = true,
+                };
+                sw.Click += delegate
+                {
+                    if (customSw) { PickBackground(); return; }
+                    SetBg(themeSw ? -1 : Pal.BgPresets[gi - 1]);
+                    Changed();
+                };
+                bgSwatches.Add(sw);
+                Host.Controls.Add(sw);
+            }
+            sTheme.Changed += delegate { bgSwatches[0].Color = Color.FromArgb(255, Color.FromArgb(Pal.ThemeBgs[sTheme.Index])); };
+            SetBg(bgColor);
             y += 38;
 
             y += 4;
@@ -595,6 +625,35 @@ namespace FocusTimer
             }
         }
 
+        readonly List<Swatch> bgSwatches = new List<Swatch>();
+        int bgColor;
+
+        Color CustomBgSwatchColor()
+        {
+            return bgColor >= 0 && Array.IndexOf(Pal.BgPresets, bgColor) < 0 ? Color.FromArgb(255, Color.FromArgb(bgColor)) : Color.FromArgb(60, 60, 72);
+        }
+
+        void SetBg(int rgb)
+        {
+            bgColor = rgb;
+            int pi = Array.IndexOf(Pal.BgPresets, rgb);
+            int sel = rgb < 0 ? 0 : pi >= 0 ? pi + 1 : bgSwatches.Count - 1;
+            for (int j = 0; j < bgSwatches.Count; j++) { bgSwatches[j].Selected = j == sel; bgSwatches[j].Invalidate(); }
+        }
+
+        void PickBackground()
+        {
+            int start = bgColor >= 0 ? bgColor : Pal.ThemeBgs[sTheme.Index];
+            using (var cd = new ColorDialog { FullOpen = true, AnyColor = true, Color = Color.FromArgb(255, Color.FromArgb(start)) })
+            {
+                if (cd.ShowDialog(this) != DialogResult.OK) return;
+                int rgb = cd.Color.ToArgb() & 0xFFFFFF;
+                bgSwatches[bgSwatches.Count - 1].Color = Color.FromArgb(255, cd.Color);
+                SetBg(rgb);
+                Changed();
+            }
+        }
+
         void SetBreakColor(int v)
         {
             breakColor = v;
@@ -616,7 +675,13 @@ namespace FocusTimer
         {
             if (loading) return;
             WriteDraft();
+            var had = ActiveControl;
             if (preview != null) preview(Draft);
+            if (Visible && !ContainsFocus) // the preview must never pull focus out of what you're typing in
+            {
+                Activate();
+                if (had != null && had.CanFocus) had.Focus();
+            }
         }
 
         void WriteDraft()
@@ -653,6 +718,7 @@ namespace FocusTimer
             Draft.Theme = sTheme.Index;
             Draft.Accent = accent;
             Draft.BreakColor = breakColor;
+            Draft.BgColor = bgColor;
             Draft.UiScale = sScale.Index;
             Draft.TimeFont = sFont.Index;
             Draft.Progress = ShownToProgress[sProgress.Index];

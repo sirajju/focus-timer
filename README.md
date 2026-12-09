@@ -81,6 +81,7 @@ Every change previews live on the timer. **Cancel** undoes it.
 - **Appearance:**
   - **Theme:** Dark, Midnight (OLED black), Slate or Light.
   - **Accent:** 8 accent colours, or pick any colour with **+**.
+  - **Background:** keep the theme's, pick one of six (navy, forest, plum, espresso, paper, sky), or any colour with **+**. Text switches between light and dark to stay readable.
   - **Size:** Small, Normal or Large.
   - **Clock font:** Thin, Classic, Bold or Mono.
   - **Progress:** a bar, a **wave** (an animated squiggle that flattens when paused), a ring around the play button, or hidden.

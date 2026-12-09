@@ -45,6 +45,7 @@ namespace FocusTimer
         public int Accent = 0;         // Pal.Accents index, or Pal.CustomIndex
         public int CustomAccent = 0x8B7CF6;
         public int BreakColor = -1;    // -1 mint, else Pal.Accents index or Pal.CustomIndex
+        public int BgColor = -1;       // -1 the theme's background, else RGB
         public int UiScale = 1;        // 0 small, 1 normal, 2 large
         public int TimeFont = 1;       // 0 thin, 1 classic, 2 bold, 3 mono
         public int Progress = 0;       // 0 bar, 1 ring, 2 hidden, 3 wave
@@ -89,7 +90,7 @@ namespace FocusTimer
             AskNotes = o.AskNotes; WeeklySummary = o.WeeklySummary; Hotkey = o.Hotkey;
             AwayMinutes = o.AwayMinutes; GuardMode = o.GuardMode; GuardList = o.GuardList;
             CheckUpdates = o.CheckUpdates;
-            Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; BreakColor = o.BreakColor; UiScale = o.UiScale;
+            Theme = o.Theme; Accent = o.Accent; CustomAccent = o.CustomAccent; BreakColor = o.BreakColor; BgColor = o.BgColor; UiScale = o.UiScale;
             TimeFont = o.TimeFont; Progress = o.Progress; Corners = o.Corners; Opacity = o.Opacity;
             ShowTask = o.ShowTask; ShowReset = o.ShowReset; ShowDone = o.ShowDone; ShowSeconds = o.ShowSeconds; DimIdle = o.DimIdle;
             MiniShowTask = o.MiniShowTask; DockSide = o.DockSide; DockStyle = o.DockStyle; DockShowPlay = o.DockShowPlay;
@@ -149,6 +150,9 @@ namespace FocusTimer
             s.Accent = Int(d, "Accent", s.Accent, 0, Pal.CustomIndex);
             s.CustomAccent = Hex(d, "CustomAccent", s.CustomAccent);
             s.BreakColor = Int(d, "BreakColor", s.BreakColor, -1, Pal.CustomIndex);
+            int bgv;
+            string bgs = Str(d, "BgColor", "");
+            s.BgColor = bgs.Length == 6 && int.TryParse(bgs, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bgv) ? bgv : -1;
             s.UiScale = Int(d, "UiScale", s.UiScale, 0, 2);
             s.TimeFont = Int(d, "TimeFont", s.TimeFont, 0, 3);
             s.Progress = Int(d, "Progress", s.Progress, 0, 3);
@@ -215,6 +219,7 @@ namespace FocusTimer
                 Put(sb, "Theme", Theme); Put(sb, "Accent", Accent);
                 sb.AppendLine("CustomAccent=" + (CustomAccent & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture));
                 Put(sb, "BreakColor", BreakColor);
+                sb.AppendLine("BgColor=" + (BgColor < 0 ? "" : (BgColor & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture)));
                 Put(sb, "UiScale", UiScale); Put(sb, "TimeFont", TimeFont); Put(sb, "Progress", Progress);
                 Put(sb, "Corners", Corners); Put(sb, "Opacity", Opacity);
                 Put(sb, "ShowTask", ShowTask); Put(sb, "ShowReset", ShowReset); Put(sb, "ShowDone", ShowDone);

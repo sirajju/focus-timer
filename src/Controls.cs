@@ -65,7 +65,7 @@ namespace FocusTimer
 
     class Swatch : Control
     {
-        public bool Selected, Plus;
+        public bool Selected, Plus, Outline;
         Color c;
 
         public Color Color { get { return c; } set { c = value; Invalidate(); } }
@@ -89,6 +89,9 @@ namespace FocusTimer
                     g.DrawEllipse(p, 1.5f * s, 1.5f * s, Width - 3f * s - 1, Height - 3f * s - 1);
             float inset = (Selected ? 5f : 3f) * s;
             using (var b = new SolidBrush(c)) g.FillEllipse(b, inset, inset, Width - 2 * inset - 1, Height - 2 * inset - 1);
+            if (Outline) // dark colours would vanish against the dialog
+                using (var p = new Pen(Color.FromArgb(110, 110, 128), 1f))
+                    g.DrawEllipse(p, inset, inset, Width - 2 * inset - 1, Height - 2 * inset - 1);
             if (Plus)
             {
                 // custom colour: a small "+" on top
